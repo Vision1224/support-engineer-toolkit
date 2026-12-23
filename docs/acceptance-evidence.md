@@ -224,7 +224,7 @@ can always be pointed at fixtures with `--fixtures`.
 | No clock, locale, or host-timezone dependence | `timezones.py` explicit policy; `tests/test_timezones.py`. |
 | Byte-identical repeated runs | `demo.deterministic`; checksums above. |
 | No secrets committed | Fixtures are synthetic; `fixtures/README.md` documents provenance. |
-| No unauthorized publication | Work is committed on a local feature branch; no push or PR was performed as part of this evidence. |
+| Controlled delivery | Work is delivered on a feature branch and draft PR; no merge, release, or deployment was performed. |
 
 ## 9. EES mapping
 
