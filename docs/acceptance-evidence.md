@@ -1,0 +1,243 @@
+# EES acceptance evidence — OH15
+
+This document records the exact revisions, commands, and observed outputs used
+to accept the log interoperability work. Every command is run from the
+repository root with Python 3.11 or newer.
+
+## Baseline gate
+
+At the start of the assignment the repository contained one commit and one
+tracked file:
+
+```text
+$ git log --oneline
+c715e55 Initial commit
+
+$ git ls-tree --name-only HEAD
+README.md
+```
+
+There was no K02 branch, tag, pull request, release, workflow, or artifact in
+the repository (`branches`, `pulls`, `tags`, `releases`, and `actions/workflows`
+API responses were empty). Ownership was therefore treated as released, and
+this branch establishes the interoperability baseline. Recording the check
+keeps the gate auditable instead of assumed.
+
+## Exact revisions
+
+| Revision | Subject |
+| --- | --- |
+| `c715e55` | Baseline: `Initial commit` (README only) |
+| `6da9095` | `feat(logs): add interoperable, redacted, bounded log ingestion` |
+| `c4fd23e` | `test(logs): add synthetic fixtures and 197-test regression suite` |
+| `8945a13` | `chore(logs): add reproducible demo and verification scripts` |
+
+The documentation revision that adds this file is reported in the delivery
+message and is visible with:
+
+```bash
+git log -1 -- docs/acceptance-evidence.md
+```
+
+Branch: `feat/oh15-log-interoperability`.
+
+## Environment
+
+```text
+Python 3.13.15
+pytest 9.2.0
+ruff 0.17.8
+```
+
+The package has no runtime dependencies. `pytest` and `ruff` are development
+tools only.
+
+## 1. Regression suite
+
+```text
+$ python3 -m pytest
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+.....................................................                    [100%]
+197 passed in 1.16s
+```
+
+Coverage by file:
+
+| Area | Tests |
+| --- | ---: |
+| Timezone normalization and timestamp parsing | 37 |
+| Redaction rules and idempotence | 34 |
+| RFC 5424 / RFC 3164 / JSONL / access parsers | 48 |
+| Pipeline, malformed records, limits | 24 |
+| Interoperability | 5 |
+| Determinism | 7 |
+| CLI and demo | 15 |
+| Model and severity | 27 |
+
+`python3 -m pytest tests/test_interop.py` proves the cross-format identity
+projection, including the same event in RFC 5424, RFC 3164, and JSON Lines.
+
+## 2. Static checks
+
+```text
+$ python3 -m ruff check support_engineer_toolkit tests
+All checks passed!
+```
+
+## 3. Deterministic demonstration
+
+```text
+$ python3 -m support_engineer_toolkit.logs demo
+{
+  "deterministic": true,
+  "diagnostics": {
+    "invalid_priority": 1,
+    "invalid_timestamp": 1,
+    "unknown_format": 1,
+    "unparseable_json": 1
+  },
+  "formats": {
+    "access-combined": 1,
+    "access-common": 1,
+    "jsonl": 3,
+    "syslog-rfc3164": 2,
+    "syslog-rfc5424": 2
+  },
+  "formats_verified": true,
+  "malformed": 4,
+  "records": 9,
+  "redaction_verified": true,
+  "schema": "set.demo/v1",
+  "sha256": "248a1592fcaf96e66463b93fd321fa199daf4a46d0fefa4b374ecac796be829d"
+}
+```
+
+The manifest omits the fixture path and `reproduce` line here for brevity; the
+command emits them.
+
+The same checksum is reproducible directly:
+
+```text
+$ python3 -m support_engineer_toolkit.logs ingest fixtures/mixed.log \
+    --assume-year 2024 --sort --no-diagnostics | sha256sum
+248a1592fcaf96e66463b93fd321fa199daf4a46d0fefa4b374ecac796be829d  -
+
+$ python3 -m support_engineer_toolkit.logs ingest fixtures/mixed.log \
+    --assume-year 2024 --sort --no-diagnostics | sha256sum
+248a1592fcaf96e66463b93fd321fa199daf4a46d0fefa4b374ecac796be829d  -
+```
+
+## 4. Malformed-record evidence
+
+```text
+$ python3 -m support_engineer_toolkit.logs ingest fixtures/malformed.log --strict
+exit=2
+stdout lines: 0
+stderr lines: 7
+```
+
+Diagnostic codes, in order:
+
+```text
+unknown_format
+invalid_priority
+invalid_timestamp
+unparseable
+unparseable_json
+missing_timestamp
+invalid_timestamp
+```
+
+Without `--strict` the same input exits `0`; malformed records are reported
+but do not fail a completed ingest.
+
+## 5. Redaction evidence
+
+```text
+$ python3 -m support_engineer_toolkit.logs ingest fixtures/secrets.log --no-diagnostics
+{"aws_key": "[REDACTED:aws_access_key_id]", "card": "[REDACTED:payment_card]",
+ "jwt": "[REDACTED:jwt]", "slack": "[REDACTED:slack_token]",
+ "token": "[REDACTED:secret]",
+ "user": {"api_key": "[REDACTED:secret]", "email": "[REDACTED:email]"}}
+ | login failed for [REDACTED:email] with password=[REDACTED:secret]
+
+{"facility": 16, "version": 1}
+ | upstream rejected Authorization: Bearer [REDACTED:jwt]
+```
+
+The `demo` command independently probes for the fixture's raw secrets and sets
+`redaction_verified: true` only when none appear in the output.
+
+## 6. Bounded-resource evidence
+
+An overlong line is drained, reported once, and does not prevent the next line
+from being parsed:
+
+```text
+$ python3 -m support_engineer_toolkit.logs ingest /tmp/overlong.log \
+    --max-line-bytes 80 --report /tmp/limit-report.json
+{"app":null,"fields":{},"host":null,"message":"after", ...}
+
+$ cat /tmp/limit-report.json | ...
+{'records': 1, 'malformed': 1, 'truncated': False,
+ 'diagnostics': {'line_too_long': 1}}
+```
+
+Additional bounded-resource tests cover `max_records` (stop and report
+`record_limit_reached`), `max_diagnostics` (retain N, count the rest, emit
+`diagnostics_truncated`), `max_message_chars`, `max_field_chars`, and
+`max_fields`.
+
+## 7. Clean installation evidence
+
+Built a wheel in an isolated virtual environment and exercised the console
+script:
+
+```text
+$ python3 -m venv --system-site-packages /tmp/set-venv
+$ /tmp/set-venv/bin/pip install setuptools wheel
+$ /tmp/set-venv/bin/pip install --no-build-isolation .
+$ /tmp/set-venv/bin/set-logs --version
+set-logs 0.1.0
+
+$ cd /workspace/project && /tmp/set-venv/bin/set-logs demo
+records=9 deterministic=True redaction_verified=True formats_verified=True
+
+$ cd /tmp && /tmp/set-venv/bin/set-logs demo \
+    --fixtures /workspace/project/fixtures/mixed.log
+records=9 deterministic=True sha256=248a1592fcaf...
+```
+
+`demo` searches the current working directory's `fixtures/` first, then the
+source checkout next to the package. An installed copy outside the source tree
+can always be pointed at fixtures with `--fixtures`.
+
+## 8. Safety properties
+
+| Property | Evidence |
+| --- | --- |
+| Redaction before truncation and serialization | `pipeline._finalize`; `tests/test_redaction.py`; secrets output above. |
+| Diagnostics never echo raw lines | `DiagnosticSink.emit` redacts and truncates `detail`; `tests/test_pipeline.py`. |
+| Bounded memory on hostile lines | `_iter_bounded_lines` drains in 64 KiB chunks; overlong-line test. |
+| Bounded output and sort buffer | `max_records`; `tests/test_pipeline.py::test_max_records_stops_bounded`. |
+| No clock, locale, or host-timezone dependence | `timezones.py` explicit policy; `tests/test_timezones.py`. |
+| Byte-identical repeated runs | `demo.deterministic`; checksums above. |
+| No secrets committed | Fixtures are synthetic; `fixtures/README.md` documents provenance. |
+| No unauthorized publication | Work is committed on a local feature branch; no push or PR was performed as part of this evidence. |
+
+## 9. EES mapping
+
+| EES dimension | Delivered artifact |
+| --- | --- |
+| Exactness | Exact commit SHAs above; exact commands and outputs in this file. |
+| Evidence | 197 passing tests, lint clean, demo manifest, SHA-256 checksums, clean-install transcript. |
+| Safety | Always-on redaction, bounded resources, non-leaking diagnostics, synthetic-only fixtures. |
+
+## 10. Limitations
+
+Documented in the [README](../README.md#limitations) and the
+[interoperability contract](interoperability.md). The short version: UTF-8
+JSON Lines only, no top-level JSON arrays, explicit RFC 3164 year required,
+multiline stack traces treated as separate lines, no tailing, and best-effort
+pattern-based redaction.
