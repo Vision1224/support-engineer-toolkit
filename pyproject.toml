@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "support-engineer-toolkit"
+version = "0.1.0"
+description = "Support-engineering utilities: interoperable, redacted, bounded log ingestion"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Support Engineering Toolkit contributors" }]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+tz = ["tzdata>=2024.1"]
+
+[project.scripts]
+set-logs = "support_engineer_toolkit.logs.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["support_engineer_toolkit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["error"]
