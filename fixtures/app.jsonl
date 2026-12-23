@@ -1,0 +1,4 @@
+{"timestamp":"2024-05-01T12:00:00Z","level":"INFO","message":"started","service":"api","host":"api-01","pid":"123"}
+{"timestamp":"2024-05-01T08:00:01.250-04:00","level":"warn","msg":"slow query","logger":"db","host":"db-01"}
+{"ts":1714564802000,"severity":3,"message":"disk error","service":"storage"}
+{"@timestamp":"2024-05-01T12:00:03Z","log.level":"debug","service.name":"search","host.name":"search-01","process.pid":4321,"event.id":"evt-9","message":"cache warm","http":{"status_code":200}}
