@@ -241,3 +241,45 @@ Documented in the [README](../README.md#limitations) and the
 JSON Lines only, no top-level JSON arrays, explicit RFC 3164 year required,
 multiline stack traces treated as separate lines, no tailing, and best-effort
 pattern-based redaction.
+
+## 11. Post-review corrections (branch `openhands/log-ingest-fixes`)
+
+Sections 1-10 record the state of PR 1. A later review reproduced two classes
+of defect, and this section records the corrections delivered on the new
+branch. The historical transcript above is left unchanged.
+
+Defects fixed:
+
+1. Redaction gaps: `Authorization: Basic ...`, `mysql -p...`,
+   `curl -u user:...`, query parameters `code`, `key`, `sig`, `signature`,
+   `session`, `sid`, `auth` (in request paths and referers), and nested
+   `signature`/`sig`/`sid` fields.
+2. Daylight-saving guessing: nonexistent local times now produce a
+   `nonexistent_local_time` diagnostic, and ambiguous local times produce
+   `ambiguous_local_time` unless `--ambiguous-time earliest|latest` is given.
+   The default is `reject`.
+
+New regression files:
+
+- `tests/test_redaction_gaps.py` builds synthetic logs, ingests them, and
+  asserts the fake secrets appear in no record, report, or diagnostic. It also
+  covers false positives (`-p 8080`, `session started`, `code review`) and
+  idempotence.
+- `tests/test_dst_transitions.py` covers the RFC 3164 and JSON Lines DST gap
+  and overlap cases, the explicit `--ambiguous-time` choices, and the CLI.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest
+243 passed
+
+$ scripts/verify.sh
+243 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+
+$ scripts/demo.sh
+set.demo/v1 manifest with a stable SHA-256
+```
+
+No runtime dependencies were added and `requires-python` is unchanged.

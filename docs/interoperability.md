@@ -139,9 +139,14 @@ Accepted inputs:
 - RFC 3164 `Mon dd HH:MM:SS` with `--assume-year`.
 - Access-log `dd/Mon/yyyy:HH:MM:SS +HHMM`.
 
-Naive values are attached to `--default-tz` with `fold=0`. The first occurrence
-of a DST overlap is therefore chosen deterministically. Output is always UTC
-with exactly six fractional digits.
+Naive values are attached to `--default-tz`. A wall time that does not exist
+because of a DST spring-forward gap is rejected with
+`nonexistent_local_time`; no shifted timestamp is invented. A wall time that
+occurs twice during a fall-back overlap is rejected with `ambiguous_local_time`
+unless `--ambiguous-time earliest` or `--ambiguous-time latest` selects the
+first or second occurrence. `--ambiguous-time reject` is the default. An aware
+value with an explicit offset or `fold` is already a concrete instant and is
+never re-interpreted. Output is always UTC with exactly six fractional digits.
 
 ## 6. Malformed-record handling
 
@@ -157,14 +162,28 @@ operational or configuration error.
 ## 7. Redaction
 
 Redaction runs in this order: private keys, provider tokens, JWTs, bearer
-tokens, URL credentials, key/value secrets, query secrets, email addresses,
-SSNs, then Luhn-valid card numbers. Nested mapping keys that conventionally
-hold secrets (`password`, `token`, `api_key`, `client_secret`, and suffixes
-such as `_password`) are replaced wholesale.
+tokens, `Authorization`/`Proxy-Authorization` schemes, `mysql -p...` and
+`curl -u user:...` command passwords, URL credentials, key/value secrets,
+query secrets, email addresses, SSNs, then Luhn-valid card numbers. Nested
+mapping keys that conventionally hold secrets (`password`, `token`, `api_key`,
+`authorization`, `auth`, `session`, `session_id`, `sid`, `signature`, `sig`,
+`cookie`, and suffixes such as `_password`) are replaced wholesale.
+
+Recognised forms:
+
+| Placeholder | Forms |
+| --- | --- |
+| `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...` |
+| `[REDACTED:bearer_token]` | `Bearer ...` |
+| `[REDACTED:command_password]` | `mysql -p...`, `mysqldump -p...`, `mariadb -p...`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=` |
+| `[REDACTED:credentials]` | `https://user:pass@host` |
+| `[REDACTED:secret]` | `password=`, `token=`, `--password=`, sensitive nested keys |
 
 The transformation is idempotent: `redact(redact(x)) == redact(x)`. This is
-tested for every rule. Redaction is best-effort; it reduces accidental
-disclosure but does not replace source-side hygiene.
+tested for every rule. Redaction is pattern based: it recognises the forms
+above and can miss other shapes. It reduces accidental disclosure but does not
+replace source-side hygiene.
 
 ## 8. Bounded resources
 

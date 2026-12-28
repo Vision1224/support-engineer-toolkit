@@ -36,13 +36,19 @@ set-logs demo
   message, and preserved format-specific fields.
 - **Timezone normalization.** Aware timestamps are converted to UTC. Naive
   timestamps use an explicit `--default-tz`; the local machine clock is never
-  consulted. Output is fixed-width RFC 3339 with microseconds.
+  consulted. A local time that does not exist because of a DST spring-forward
+  gap is rejected with a diagnostic, and a local time that occurs twice during
+  a fall-back overlap is rejected unless `--ambiguous-time` chooses a
+  resolution. Output is fixed-width RFC 3339 with microseconds.
 - **Malformed input is isolated.** A bad line produces one structured
   diagnostic and never stops the stream. Diagnostics are bounded, redacted,
   and never contain the raw line.
 - **Redaction is always on.** Credentials, tokens, private keys, email
   addresses, SSNs, and Luhn-valid payment-card numbers are replaced before
-  truncation and serialization. Redaction is idempotent.
+  truncation and serialization. This includes `Authorization: Basic ...`,
+  `mysql -p...`, `curl -u user:...`, and query-string secrets such as
+  `?code=`, `?sid=`, and `?signature=`. Redaction is pattern based and
+  idempotent; see [Redaction](#redaction) for the exact limits.
 - **Resources are bounded.** Line length, record count, diagnostic count,
   message length, field length, and field count all have hard ceilings.
   Overlong lines are drained in fixed-size chunks, not buffered.
@@ -56,7 +62,7 @@ set-logs demo
 | --- | --- | --- |
 | `rfc5424` | `syslog-rfc5424` | RFC 5424 timestamp, including `Z`, offsets, and fractional seconds. A nil timestamp is rejected. |
 | `rfc3164` | `syslog-rfc3164` | `Mon dd HH:MM:SS` with explicit `--assume-year` and `--default-tz`. Missing year is a diagnostic, never a guess. |
-| `jsonl` | `jsonl` | ISO 8601 strings, epoch seconds/milliseconds/microseconds/nanoseconds, and naive strings interpreted in `--default-tz`. |
+| `jsonl` | `jsonl` | ISO 8601 strings, epoch seconds/milliseconds/microseconds/nanoseconds, and naive strings interpreted in `--default-tz` (DST gaps and overlaps are diagnosed). |
 | `access` | `access-combined`, `access-common` | Apache/NGINX `dd/Mon/yyyy:HH:MM:SS +HHMM`; severity is derived from the HTTP status. |
 | `auto` | detected per line | RFC 5424, then RFC 3164, then JSON Lines, then access log. |
 | `syslog` | detected per line | Restricts auto-detection to the two syslog formats. |
@@ -108,14 +114,25 @@ the same projection. Combined and common access logs likewise match. See
 ## Timezone policy
 
 - Aware inputs (`Z`, `+HH:MM`, `+HHMM`, `+HH`, named zones) are converted to UTC.
-- Naive inputs use `--default-tz` (default `UTC`) with `fold=0` during a DST
-  fall-back overlap. This choice is deterministic and documented rather than
-  dependent on the host.
+- Naive inputs use `--default-tz` (default `UTC`). The host clock and host
+  timezone are never consulted.
+- **DST spring-forward gap.** A naive local time that does not exist (for
+  example `Mar  8 02:30:00` in `America/Denver` for 2026) produces a
+  `nonexistent_local_time` diagnostic instead of a record. No shifted
+  timestamp is invented.
+- **DST fall-back overlap.** A naive local time that occurs twice (for example
+  `Nov  1 01:30:00` in `America/Denver` for 2026) produces an
+  `ambiguous_local_time` diagnostic by default. Pass
+  `--ambiguous-time earliest` or `--ambiguous-time latest` to choose the first
+  or second occurrence explicitly. `--ambiguous-time reject` is the default.
 - RFC 3164 has no year. `--assume-year` is required; without it those records
   produce a `missing_year` diagnostic.
 - Epoch thresholds: `< 1e11` seconds, `< 1e14` milliseconds, `< 1e17`
   microseconds, otherwise nanoseconds.
 - Output format is always `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
+
+An aware input that carries an explicit offset or a `fold` value is never
+treated as ambiguous: the caller already chose an instant.
 
 ## Malformed-record handling
 
@@ -137,6 +154,8 @@ Stable codes include:
 | `missing_timestamp` | The format requires a timestamp and none was present. |
 | `missing_year` | RFC 3164 input was read without `--assume-year`. |
 | `invalid_timestamp` | A timestamp could not be normalized. |
+| `nonexistent_local_time` | A naive local time falls in a DST spring-forward gap. |
+| `ambiguous_local_time` | A naive local time occurs twice in a DST fall-back overlap and `--ambiguous-time reject` (the default) is in effect. |
 | `unparseable` | The line matched the format but was structurally invalid. |
 | `unparseable_json` | The line was not a JSON object. |
 | `record_limit_reached` | `--max-records` stopped ingestion. |
@@ -150,25 +169,41 @@ Use `--strict` to exit with status `2` when any record is malformed. Without
 
 Redaction runs before truncation and serialization. Placeholders are stable:
 
-| Placeholder | Examples |
+| Placeholder | Forms replaced |
 | --- | --- |
-| `[REDACTED:secret]` | `password=...`, `token=...`, nested `api_key` fields |
-| `[REDACTED:aws_access_key_id]` | `AKIA...` |
+| `[REDACTED:secret]` | `password=...`, `token=...`, `--password=...`, nested `api_key`/`secret` fields |
+| `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM` |
+| `[REDACTED:bearer_token]` | `Bearer ...` |
+| `[REDACTED:command_password]` | `mysql -p...`, `mysqldump -p...`, `mariadb -p...`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=` |
+| `[REDACTED:aws_access_key_id]` | `AKIA...`, `ASIA...` |
 | `[REDACTED:github_token]` | `ghp_...`, `github_pat_...` |
 | `[REDACTED:slack_token]` | `xoxb-...` |
 | `[REDACTED:google_api_key]` | `AIza...` |
 | `[REDACTED:jwt]` | three-part JWTs |
-| `[REDACTED:bearer_token]` | `Bearer ...` |
 | `[REDACTED:credentials]` | `https://user:pass@host` |
-| `[REDACTED:query_secret]` | `?token=...` |
 | `[REDACTED:email]` | email addresses |
 | `[REDACTED:ssn]` | `123-45-6789` |
 | `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers |
 | `[REDACTED:private_key]` | PEM private-key blocks |
 
-Redaction is best-effort defense in depth, not a guarantee that every possible
-secret shape is recognized. Diagnostics are redacted too and never include the
-raw input line.
+Field names that conventionally hold secrets (`password`, `token`, `api_key`,
+`authorization`, `auth`, `session`, `session_id`, `sid`, `signature`, `sig`,
+`cookie`, and `_password`/`_token`/`_api_key` style suffixes) are replaced
+wholesale, including in nested JSON and RFC 5424 structured data. Generic field
+names such as `code` and `key` are not treated as secret by name because they
+are often ordinary identifiers; their values are still redacted when they
+appear as query-string parameters or match another rule. A `mysql -p...` value
+is redacted only inside a `mysql`/`mysqldump`/`mariadb` command, so an unrelated
+`-p 8080` stays readable.
+
+**Redaction is pattern based.** It recognises the forms above and cannot
+guarantee that every possible secret shape is found. It is defense in depth,
+not a substitute for keeping secrets out of logs at the source. New secret
+formats need a new rule and a test. Diagnostics are redacted too and never
+include the raw input line.
+
+Redaction is idempotent: `redact(redact(x)) == redact(x)` for every rule.
 
 ## Bounded resources
 
@@ -203,6 +238,7 @@ set-logs demo [options]
   --format {auto,rfc5424,rfc3164,syslog,jsonl,access}
   --default-tz IANA
   --assume-year YYYY
+  --ambiguous-time {reject,earliest,latest}
   --sort
   --strict
   --output PATH            '-' means stdout (default)
@@ -244,12 +280,19 @@ EES evidence.
 - JSON Lines is supported, not a single top-level JSON array.
 - RFC 3164 requires an explicit year and timezone; there is no rollover
   heuristic.
+- Naive local times in a DST spring-forward gap are rejected. Naive local times
+  in a fall-back overlap require `--ambiguous-time earliest|latest`; the
+  default rejects them. Timestamps that carry an explicit offset are never
+  ambiguous.
 - Access logs have no application message; the request line is used as
   `message` and the structured HTTP fields are preserved.
 - Multiline stack traces are treated as separate lines.
 - There is no tailing, rotation handling, or remote collection.
 - Redaction is pattern-based and best-effort; it is not a substitute for
-  keeping secrets out of logs at the source.
+  keeping secrets out of logs at the source. A space-separated `mysql -p value`
+  password (MySQL itself expects `-pvalue`), an `Authorization:` value with no
+  scheme word (for example `Authorization: <base64>`), and arbitrary
+  `user:password` strings in access-log `remote_user` are not recognised.
 - Sorting is bounded by `--max-records`; for larger historical merges, sort
   externally after ingest.
 
@@ -266,7 +309,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              197 regression tests
+tests/              243 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

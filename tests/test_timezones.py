@@ -42,9 +42,20 @@ def test_naive_timestamp_uses_explicit_default_zone():
     assert format_utc(normalized) == "2024-01-15T17:00:00.000000Z"
 
 
-def test_dst_overlap_uses_first_occurrence_deterministically():
-    first = parse_timestamp("2024-11-03T01:30:00", default_tz="America/New_York")
-    assert format_utc(first) == "2024-11-03T05:30:00.000000Z"
+def test_dst_overlap_requires_an_explicit_choice():
+    with pytest.raises(TimestampError) as excinfo:
+        parse_timestamp("2024-11-03T01:30:00", default_tz="America/New_York")
+    assert excinfo.value.code == "ambiguous_local_time"
+
+    earliest = parse_timestamp(
+        "2024-11-03T01:30:00", default_tz="America/New_York", ambiguous="earliest"
+    )
+    assert format_utc(earliest) == "2024-11-03T05:30:00.000000Z"
+    latest = parse_timestamp(
+        "2024-11-03T01:30:00", default_tz="America/New_York", ambiguous="latest"
+    )
+    assert format_utc(latest) == "2024-11-03T06:30:00.000000Z"
+
     aware_second = datetime(
         2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=1
     )

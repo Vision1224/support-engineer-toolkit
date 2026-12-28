@@ -37,12 +37,15 @@ class IngestOptions:
 
     ``format`` is ``auto`` or one of ``rfc5424``, ``rfc3164``, ``syslog``,
     ``jsonl``, ``access``. ``assume_year`` is required for RFC 3164 input
-    because those timestamps do not carry a year.
+    because those timestamps do not carry a year. ``ambiguous_time`` controls
+    naive local times that occur twice during a DST fall-back overlap; the
+    default rejects them.
     """
 
     format: str = "auto"
     default_tz: str = "UTC"
     assume_year: int | None = None
+    ambiguous_time: str = "reject"
     limits: Limits = field(default_factory=Limits)
     sort: bool = False
     redactor: Redactor = field(default_factory=Redactor)
@@ -53,6 +56,8 @@ class IngestOptions:
             raise ValueError(f"unsupported format: {self.format!r}")
         if self.assume_year is not None and not 1 <= self.assume_year <= 9999:
             raise ValueError("assume_year must be between 1 and 9999")
+        if self.ambiguous_time not in {"reject", "earliest", "latest"}:
+            raise ValueError("ambiguous_time must be 'reject', 'earliest', or 'latest'")
 
 
 @dataclass(slots=True)
@@ -198,7 +203,11 @@ def iter_records(
     stats: IngestStats,
 ) -> Iterator[LogRecord]:
     """Yield finalized records from already-open binary streams."""
-    context = ParseContext(default_tz=options.default_tz, assume_year=options.assume_year)
+    context = ParseContext(
+        default_tz=options.default_tz,
+        assume_year=options.assume_year,
+        ambiguous=options.ambiguous_time,
+    )
     limits = options.limits
     sequence = 0
 

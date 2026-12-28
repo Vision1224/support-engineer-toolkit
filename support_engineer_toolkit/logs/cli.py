@@ -51,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--format", choices=_FORMAT_CHOICES, default="auto")
     ingest.add_argument("--default-tz", default="UTC", help="IANA zone for naive timestamps")
     ingest.add_argument("--assume-year", type=int, default=None, help="year for RFC 3164 timestamps")
+    ingest.add_argument(
+        "--ambiguous-time",
+        choices=("reject", "earliest", "latest"),
+        default="reject",
+        help="policy for local times that occur twice in a DST overlap (default: reject)",
+    )
     ingest.add_argument("--sort", action="store_true", help="sort records by UTC timestamp")
     ingest.add_argument("--strict", action="store_true", help="exit 2 when any record is malformed")
     ingest.add_argument("--output", default="-", help="output file; '-' means stdout")
@@ -68,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--format", choices=_FORMAT_CHOICES, default="auto")
     demo.add_argument("--default-tz", default="UTC")
     demo.add_argument("--assume-year", type=int, default=2024)
+    demo.add_argument(
+        "--ambiguous-time",
+        choices=("reject", "earliest", "latest"),
+        default="reject",
+    )
     demo.add_argument("--output", default=None, help="optional path for the canonical JSONL output")
     return parser
 
@@ -129,6 +140,7 @@ def _write_report(
         "format": options.format,
         "default_tz": options.default_tz,
         "assume_year": options.assume_year,
+        "ambiguous_time": options.ambiguous_time,
         "sort": options.sort,
         "limits": {
             "max_line_bytes": options.limits.max_line_bytes,
@@ -151,6 +163,7 @@ def run_ingest(args: argparse.Namespace) -> int:
             format=args.format,
             default_tz=args.default_tz,
             assume_year=args.assume_year,
+            ambiguous_time=args.ambiguous_time,
             limits=limits,
             sort=args.sort,
         )
@@ -223,6 +236,7 @@ def run_demo(args: argparse.Namespace) -> int:
         format=args.format,
         default_tz=args.default_tz,
         assume_year=args.assume_year,
+        ambiguous_time=args.ambiguous_time,
         sort=True,
     )
     first = ingest_paths([str(fixture)], options=options)
@@ -244,6 +258,7 @@ def run_demo(args: argparse.Namespace) -> int:
             "format": options.format,
             "default_tz": options.default_tz,
             "assume_year": options.assume_year,
+            "ambiguous_time": options.ambiguous_time,
             "sort": options.sort,
         },
         "records": len(first.records),

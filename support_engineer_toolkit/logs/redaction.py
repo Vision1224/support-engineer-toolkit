@@ -37,6 +37,9 @@ _SENSITIVE_KEYS = frozenset(
         "session",
         "session_id",
         "sessionid",
+        "sid",
+        "signature",
+        "sig",
         "credit_card",
         "card_number",
         "cvv",
@@ -69,13 +72,33 @@ _SLACK_TOKEN_RE = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 _GOOGLE_API_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+([A-Za-z0-9._~+/=-]{8,})")
+# ``Authorization: Basic <base64>`` and its proxies. Bearer is handled above so
+# it keeps its dedicated placeholder.
+_AUTH_SCHEME_RE = re.compile(
+    r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)(basic|digest|negotiate|ntlm)\s+([^\s,;]+)"
+)
+# ``mysql -uroot -p<password>``. Scoped to the client command so that a bare
+# ``-p 8080`` (for example ``python -m http.server -p 8080``) stays readable.
+_MYSQL_PASSWORD_RE = re.compile(
+    r"(?i)\b((?:mysql|mysqldump|mariadb|mariadb-dump)\b[^\n]*?\s-p)(['\"]?)([^\s'\"]+)\2"
+)
+# ``curl -u user:password`` and ``curl --user=user:password``. The user name is
+# not a secret, so it is preserved.
+_CURL_USER_RE = re.compile(
+    r"(?i)\b(curl\b[^\n]*?\s(?:-u\s*|--user(?:\s+|=)))([^\s:]+):(\S+)"
+)
+# ``--password value`` (space-separated). The ``=`` form is handled by
+# ``_SECRET_KV_RE``; ``--password-file`` is deliberately not matched.
+_LONG_PASSWORD_RE = re.compile(r"(?i)(--password\s+)(['\"]?)([^\s'\"]+)\2")
 _BASIC_AUTH_URL_RE = re.compile(r"(?i)\b((?:https?|ftp)://)([^/\s:@]+):([^/\s@]+)@")
 _SECRET_KV_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|"
     r"client[_-]?secret|private[_-]?key)\b(\s*[=:]\s*)(['\"]?)([^\s'\"&,;]{1,})\3"
 )
 _QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&](?:token|api[_-]?key|access[_-]?token|password|secret)=)[^&\s#]+"
+    r"(?i)([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|token|"
+    r"api[_-]?key|client[_-]?secret|password|passwd|pwd|secret|authorization|"
+    r"session[_-]?id|session|sid|signature|sig|code|key|auth)=)[^&\s#]+"
 )
 _EMAIL_RE = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])"
@@ -86,6 +109,10 @@ _CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 
 def _placeholder(kind: str) -> str:
     return f"{PLACEHOLDER_PREFIX}{kind}]"
+
+
+def _trailing_quote(value: str) -> str:
+    return value[-1] if value and value[-1] in {"'", '"'} else ""
 
 
 def _luhn_valid(digits: str) -> bool:
@@ -130,6 +157,28 @@ def redact_text(text: str) -> str:
     result = _GOOGLE_API_KEY_RE.sub(_placeholder("google_api_key"), result)
     result = _JWT_RE.sub(_placeholder("jwt"), result)
     result = _BEARER_RE.sub(lambda m: f"{m.group(1)} {_placeholder('bearer_token')}", result)
+    result = _AUTH_SCHEME_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)} {_placeholder('authorization')}"
+            f"{_trailing_quote(m.group(3))}"
+        ),
+        result,
+    )
+    result = _MYSQL_PASSWORD_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
+        result,
+    )
+    result = _CURL_USER_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}:{_placeholder('command_password')}"
+            f"{_trailing_quote(m.group(3))}"
+        ),
+        result,
+    )
+    result = _LONG_PASSWORD_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
+        result,
+    )
     result = _BASIC_AUTH_URL_RE.sub(lambda m: f"{m.group(1)}{_placeholder('credentials')}@", result)
     result = _SECRET_KV_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{_placeholder('secret')}{m.group(3)}",

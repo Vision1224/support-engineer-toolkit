@@ -14,6 +14,7 @@ class ParseContext:
 
     default_tz: str | tzinfo = "UTC"
     assume_year: int | None = None
+    ambiguous: str = "reject"
 
 
 class ParseError(Exception):
@@ -62,6 +63,10 @@ def clean_message(value: str) -> str:
 
 def timestamp_or_error(value: object, context: ParseContext) -> datetime:
     try:
-        return parse_timestamp(value, default_tz=context.default_tz)
+        return parse_timestamp(
+            value,
+            default_tz=context.default_tz,
+            ambiguous=context.ambiguous,
+        )
     except TimestampError as exc:
         raise ParseError(exc.code, exc.detail) from None

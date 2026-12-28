@@ -154,6 +154,7 @@ class Rfc3164Parser:
                 match.group("ts"),
                 assume_year=context.assume_year,
                 default_tz=context.default_tz,
+                ambiguous=context.ambiguous,
             )
         except TimestampError as exc:
             raise ParseError(exc.code, exc.detail) from None
