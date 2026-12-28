@@ -20,7 +20,7 @@ from .diagnostics import DiagnosticSink
 from .limits import Limits, limit_fields, truncate_text
 from .model import LogRecord
 from .parsers import PARSERS, ParseContext, ParseError, detect_format
-from .redaction import PLACEHOLDER_PREFIX, Redactor
+from .redaction import PLACEHOLDER_PREFIX, RedactionState, Redactor
 
 REPORT_SCHEMA = "set.ingest.report/v1"
 _DRAIN_CHUNK = 65_536
@@ -170,11 +170,15 @@ def _finalize(
     *,
     sequence: int,
     options: IngestOptions,
+    redaction_state: RedactionState | None = None,
 ) -> tuple[LogRecord, int]:
     """Redact, bound, and sequence one parsed record."""
     limits = options.limits
     redactor = options.redactor
-    message = truncate_text(redactor.text(record.message), limits.max_message_chars)
+    message = truncate_text(
+        redactor.text(record.message, state=redaction_state),
+        limits.max_message_chars,
+    )
     redacted_fields = redactor.mapping(record.fields)
     kept_fields, dropped = limit_fields(redacted_fields, limits.max_fields)
     bounded_fields = _truncate_value(kept_fields, limits.max_field_chars)
@@ -212,6 +216,8 @@ def iter_records(
     sequence = 0
 
     for name, stream in sources:
+        redaction_state = RedactionState()
+        previous_format: str | None = None
         for line_number, content, consumed, too_long in _iter_bounded_lines(
             stream, limits.max_line_bytes
         ):
@@ -219,6 +225,7 @@ def iter_records(
             stats.bytes_read += consumed
             if too_long:
                 stats.malformed += 1
+                redaction_state = RedactionState()
                 sink.emit(
                     "line_too_long",
                     f"line exceeds max_line_bytes={limits.max_line_bytes}",
@@ -228,6 +235,7 @@ def iter_records(
                 continue
             if not content.strip():
                 stats.empty_lines += 1
+                redaction_state = RedactionState()
                 continue
             if stats.records >= limits.max_records:
                 stats.truncated = True
@@ -242,6 +250,7 @@ def iter_records(
                 text = content.decode("utf-8")
             except UnicodeDecodeError as exc:
                 stats.malformed += 1
+                redaction_state = RedactionState()
                 sink.emit(
                     "invalid_utf8",
                     f"invalid UTF-8 at byte offset {exc.start}",
@@ -253,6 +262,7 @@ def iter_records(
             parser = _select_parser(text, options.format)
             if parser is None:
                 stats.malformed += 1
+                redaction_state = RedactionState()
                 sink.emit(
                     "unknown_format",
                     "line matches no supported format",
@@ -264,10 +274,12 @@ def iter_records(
                 parsed = parser.parse(text, context)
             except ParseError as exc:
                 stats.malformed += 1
+                redaction_state = RedactionState()
                 sink.emit(exc.code, exc.detail, line=line_number, source=name)
                 continue
             except Exception:  # noqa: BLE001 - a parser bug must not kill the stream
                 stats.malformed += 1
+                redaction_state = RedactionState()
                 sink.emit(
                     "internal_error",
                     "parser raised an unexpected error",
@@ -276,7 +288,15 @@ def iter_records(
                 )
                 continue
 
-            final, dropped = _finalize(parsed, sequence=sequence, options=options)
+            if previous_format is not None and parsed.source_format != previous_format:
+                redaction_state = RedactionState()
+            previous_format = parsed.source_format
+            final, dropped = _finalize(
+                parsed,
+                sequence=sequence,
+                options=options,
+                redaction_state=redaction_state,
+            )
             if dropped:
                 sink.emit(
                     "fields_truncated",

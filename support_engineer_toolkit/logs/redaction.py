@@ -485,6 +485,10 @@ class _State:
     env_name_sensitive: bool = False
     env_name_indent: int = -1
     folded_header: bool = False
+    private_block: bool = False
+
+
+RedactionState = _State
 
 
 def _indent(body: str) -> int:
@@ -617,7 +621,19 @@ def _yaml_scan(line: str, state: _State) -> str:
     return line
 
 
-def _redact_private_blocks(text: str) -> str:
+def _redact_private_blocks(text: str, state: _State | None = None) -> str:
+    if state is not None and state.private_block:
+        lower = text.lower()
+        end = lower.find("-----end ")
+        if end < 0:
+            body = text.rstrip("\r\n")
+            newline = text[len(body):]
+            return f"{_placeholder('private_key')}{newline}"
+        end_header = lower.find("-----", end + 9)
+        state.private_block = False
+        if end_header < 0:
+            return _placeholder("private_key")
+        return f"{_placeholder('private_key')}{text[end_header + 5:]}"
     out: list[str] = []
     index = 0
     lower_text = text.lower()
@@ -639,6 +655,8 @@ def _redact_private_blocks(text: str) -> str:
         end = lower_text.find("-----end ", header_end + 5)
         if end < 0:
             out.append(_placeholder("private_key"))
+            if state is not None:
+                state.private_block = True
             index = len(text)
             break
         end_header = lower_text.find("-----", end + 9)
@@ -1741,14 +1759,20 @@ def _scan_line(line: str, state: _State) -> str:
     return f"{body}{newline}"
 
 
-def redact_text(text: str) -> str:
-    """Redact credentials and personal data from one string."""
+def redact_text(
+    text: str, *, state: RedactionState | None = None
+) -> str:
+    """Redact credentials and personal data from one string.
+
+    Passing a state carries pending multi-line secret context between calls,
+    which is what the ingest pipeline uses across consecutive records.
+    """
     if not text:
         return text
-    text = _redact_private_blocks(text)
-    state = _State()
+    active = state if state is not None else RedactionState()
+    text = _redact_private_blocks(text, active)
     lines = text.splitlines(keepends=True)
-    return "".join(_scan_line(line, state) for line in lines)
+    return "".join(_scan_line(line, active) for line in lines)
 
 
 def redact_value(value: Any, *, max_depth: int = 32) -> Any:
@@ -1798,10 +1822,10 @@ def _redact_remote_user(value: str) -> str:
 
 
 class Redactor:
-    """Stateless facade used by parsers and the ingest pipeline."""
+    """Facade used by parsers and the ingest pipeline."""
 
-    def text(self, value: str) -> str:
-        return redact_text(value)
+    def text(self, value: str, *, state: RedactionState | None = None) -> str:
+        return redact_text(value, state=state)
 
     def value(self, value: Any) -> Any:
         return redact_value(value)

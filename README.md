@@ -221,6 +221,10 @@ formats need a new rule and a test. Diagnostics are redacted too and never
 include the raw input line.
 
 Redaction is idempotent: `redact(redact(x)) == redact(x)` for every rule.
+Consecutive records from the same source stream share pending multi-line
+secret state, so YAML values and PEM blocks split across records are still
+redacted. The state is reset on a blank or malformed line, a format change,
+and a new source.
 The patterns are linear-time. The test suite exercises 1 MiB adversarial
 lines built from repeated quotes, separators, brackets, key words, commands,
 letters, and base64 with a one-second bound; nested values are scanned
