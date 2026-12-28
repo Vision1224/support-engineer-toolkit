@@ -217,6 +217,9 @@ def iter_records(
 
     for name, stream in sources:
         redaction_state = RedactionState()
+        redaction_identity: tuple[
+            str, str | None, str | None, int | None
+        ] | None = None
         previous_format: str | None = None
         for line_number, content, consumed, too_long in _iter_bounded_lines(
             stream, limits.max_line_bytes
@@ -288,8 +291,16 @@ def iter_records(
                 )
                 continue
 
-            if previous_format is not None and parsed.source_format != previous_format:
+            identity = (name, parsed.host, parsed.app, parsed.pid)
+            if (
+                redaction_identity is not None
+                and redaction_identity != identity
+            ) or (
+                previous_format is not None
+                and parsed.source_format != previous_format
+            ):
                 redaction_state = RedactionState()
+            redaction_identity = identity
             previous_format = parsed.source_format
             final, dropped = _finalize(
                 parsed,

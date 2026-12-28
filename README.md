@@ -223,9 +223,11 @@ include the raw input line.
 
 Redaction is idempotent: `redact(redact(x)) == redact(x)` for every rule.
 Consecutive records from the same source stream share pending multi-line
-secret state, so YAML values and PEM blocks split across records are still
-redacted. The state is reset on a blank or malformed line, a format change,
-and a new source.
+secret state only when the next record has the same file, host, program, and
+pid. This keeps YAML values and PEM blocks split across records redacted
+without carrying state into another sender. The state is reset on a blank or
+malformed line, a format change, a new source, or any change to those identity
+fields.
 The patterns are linear-time. The test suite exercises adversarial lines built
 from repeated quotes, separators, brackets, key words, commands, letters, and
 base64. Timing uses the best of two runs at 256 KiB and 1 MiB; it fails at 3 s

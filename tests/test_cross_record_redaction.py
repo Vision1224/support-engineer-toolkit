@@ -154,3 +154,102 @@ def test_cli_report_does_not_contain_secret(tmp_path):
     )
     assert completed.returncode == 0
     assert "FakeReport" not in report.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("case_id", "first", "second"),
+    (
+        (
+            "different-host",
+            "<13>Jan  1 00:00:00 h1 app: password:",
+            "<13>Jan  1 00:00:00 h2 app:   status ok normal text",
+        ),
+        (
+            "different-program",
+            "<13>Jan  1 00:00:00 h1 app: password:",
+            "<13>Jan  1 00:00:00 h1 web:   status ok normal text",
+        ),
+        (
+            "different-pid",
+            "<13>Jan  1 00:00:00 h1 app[1000]: password:",
+            "<13>Jan  1 00:00:00 h1 app[2000]:   status ok normal text",
+        ),
+    ),
+)
+def test_pending_state_does_not_cross_senders(tmp_path, case_id, first, second):
+    path = tmp_path / f"{case_id}.log"
+    path.write_text(f"{first}\n{second}\n", encoding="utf-8")
+    result = ingest_paths(
+        [str(path)], options=IngestOptions(format="rfc3164", assume_year=2024)
+    )
+    assert [record.message for record in result.records] == [
+        "password:",
+        " status ok normal text",
+    ]
+    assert "[REDACTED:secret]" not in "\n".join(
+        record_json(record) for record in result.records
+    )
+
+
+def test_pending_state_does_not_cross_files(tmp_path):
+    first = tmp_path / "first.log"
+    first.write_text("<13>Jan  1 00:00:00 h1 app: password:\n", encoding="utf-8")
+    second = tmp_path / "second.log"
+    second.write_text(
+        "<13>Jan  1 00:00:00 h1 app:   status ok normal text\n",
+        encoding="utf-8",
+    )
+    result = ingest_paths(
+        [str(first), str(second)],
+        options=IngestOptions(format="rfc3164", assume_year=2024),
+    )
+    assert [record.message for record in result.records] == [
+        "password:",
+        " status ok normal text",
+    ]
+    assert "[REDACTED:secret]" not in "\n".join(
+        record_json(record) for record in result.records
+    )
+
+
+def test_pending_state_carries_within_same_stream(tmp_path):
+    path = tmp_path / "same.log"
+    path.write_text(
+        "<13>Jan  1 00:00:00 h1 app[1000]: password:\n"
+        "<13>Jan  1 00:00:00 h1 app[1000]:   FakeCarry1\n",
+        encoding="utf-8",
+    )
+    result = ingest_paths(
+        [str(path)], options=IngestOptions(format="rfc3164", assume_year=2024)
+    )
+    payload = "\n".join(record_json(record) for record in result.records)
+    assert "FakeCarry1" not in payload
+    assert "[REDACTED:secret]" in payload
+
+
+def test_cli_does_not_redact_another_sender(tmp_path):
+    path = tmp_path / "senders.log"
+    path.write_text(
+        "<13>Jan  1 00:00:00 h1 app: password:\n"
+        "<13>Jan  1 00:00:00 h2 app:   status ok normal text\n",
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "support_engineer_toolkit.logs",
+            "ingest",
+            path,
+            "--format",
+            "rfc3164",
+            "--assume-year",
+            "2024",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "status ok normal text" in completed.stdout
+    assert "[REDACTED:secret]" not in completed.stdout
