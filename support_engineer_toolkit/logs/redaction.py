@@ -17,6 +17,7 @@ from functools import lru_cache
 from typing import Any
 
 PLACEHOLDER_PREFIX = "[REDACTED:"
+_MAX_NESTING = 8
 
 _SENSITIVE_KEYS = frozenset(
     {
@@ -238,6 +239,26 @@ _COMMANDS = (
     "kubectl",
     "echo",
 )
+
+_COMMAND_MARKERS = {
+    "mysql": ("-p", "--password"),
+    "mariadb": ("-p", "--password"),
+    "mysqldump": ("-p", "--password"),
+    "mariadb-dump": ("-p", "--password"),
+    "sshpass": ("-p",),
+    "docker login": ("-p", "--password"),
+    "podman login": ("-p", "--password"),
+    "helm registry login": ("-p", "--password"),
+    "az login": ("-p", "--password"),
+    "wget": ("--http-password",),
+    "curl": ("-u", "--user"),
+    "psexec": ("-p",),
+    "htpasswd": ("-b",),
+    "convertto-securestring": ("'", '"'),
+    "openssl": ("-passout", "-passin"),
+    "echo": ("--password-stdin",),
+    "kubectl": ("--from-literal",),
+}
 _ENV_COMMANDS = frozenset(
     {
         "az",
@@ -409,11 +430,13 @@ def _ordinary_value(key: str, value: str) -> bool:
 def _basic_should_redact(token: str) -> bool:
     if not token or not any(char.isalnum() for char in token):
         return False
+    if token.startswith(("-", "/")):
+        return False
     if any(
         char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
         for char in token
     ):
-        return True
+        return any(char in "!@#$%^&*()[]{};:'\"<>?\\|`~" for char in token)
     try:
         decoded = base64.b64decode(token + "=" * (-len(token) % 4), validate=True)
     except (ValueError, binascii.Error):
@@ -710,6 +733,8 @@ def _header_redaction(body: str) -> str | None:
 
 
 def _redact_urls(body: str) -> str:
+    if "@" not in body:
+        return body
     index = 0
     while True:
         marker = body.find("://", index)
@@ -750,6 +775,29 @@ def _token_at(body: str, index: int) -> tuple[int, int]:
 
 
 def _redact_known_tokens(body: str) -> str:
+    markers = (
+        "AKIA",
+        "ASIA",
+        "AIza",
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "glpat-",
+        "xox",
+        "sk_live_",
+        "sk_test_",
+        "sk-proj-",
+        "sk-",
+        "npm_",
+        "eyJ",
+        "Basic",
+        "Bearer",
+    )
+    if not any(marker in body for marker in markers) and "secret" not in body.lower():
+        return body
     out: list[str] = []
     index = 0
     while index < len(body):
@@ -1052,7 +1100,13 @@ def _from_literal(body: str, start: int) -> str:
 
 def _redact_commands(body: str) -> str:
     lower = body.lower()
+    matches: list[tuple[int, str]] = []
     for command in _COMMANDS:
+        markers = _COMMAND_MARKERS.get(command)
+        if markers and not any(marker in lower for marker in markers):
+            continue
+        if command == "echo" and ("--password-stdin" not in lower or "|" not in lower):
+            continue
         pos = 0
         while True:
             found = lower.find(command, pos)
@@ -1064,70 +1118,84 @@ def _redact_commands(body: str) -> str:
                 if found + len(command) < len(lower)
                 else " "
             )
-            if (before.isalnum() or before in "_-") or (
-                after.isalnum() or after == "-"
+            if not (
+                (before.isalnum() or before in "_-.\\/")
+                or (after.isalnum() or after in "_-")
             ):
-                pos = found + len(command)
-                continue
-            if command in {"mysql", "mariadb", "mysqldump", "mariadb-dump"}:
-                body = _command_flag_value(
-                    body, found, ("-p", "--password"), ordinary_ok=True
-                )
-            elif command == "sshpass":
-                body = _command_flag_value(body, found, ("-p",), ordinary_ok=False)
-            elif command in {
-                "docker login",
-                "podman login",
-                "helm registry login",
-                "az login",
-            }:
-                body = _command_flag_value(
-                    body, found, ("-p", "--password"), ordinary_ok=False
-                )
-            elif command == "wget":
-                body = _command_flag_value(
-                    body, found, ("--http-password",), ordinary_ok=False
-                )
-            elif command == "curl":
-                body = _curl_user(body, found)
-            elif command == "psexec":
-                body = _command_flag_value(body, found, ("-p",), ordinary_ok=False)
-            elif command == "htpasswd":
-                body = _htpasswd(body, found)
-            elif command == "net use":
-                body = _net_use(body, found)
-            elif command == "convertto-securestring":
-                body = _convert_secure(body, found)
-            elif command == "openssl":
-                body = _openssl_pass(body, found)
-            elif command == "echo":
-                body = _echo_stdin(body, found)
-            elif command == "kubectl":
-                body = _from_literal(body, found)
-            lower = body.lower()
+                matches.append((found, command))
             pos = found + len(command)
-    return body
-
+    if not matches:
+        return body
+    matches.sort()
+    out: list[str] = []
+    cursor = 0
+    for number, (found, command) in enumerate(matches):
+        if found < cursor:
+            continue
+        if command == "echo":
+            segment_end = len(body)
+        else:
+            segment_end = (
+                matches[number + 1][0] if number + 1 < len(matches) else len(body)
+            )
+        out.append(body[cursor:found])
+        segment = body[found:segment_end]
+        if command in {"mysql", "mariadb", "mysqldump", "mariadb-dump"}:
+            segment = _command_flag_value(
+                segment, 0, ("-p", "--password"), ordinary_ok=True
+            )
+        elif command == "sshpass":
+            segment = _command_flag_value(segment, 0, ("-p",), ordinary_ok=False)
+        elif command in {
+            "docker login",
+            "podman login",
+            "helm registry login",
+            "az login",
+        }:
+            segment = _command_flag_value(
+                segment, 0, ("-p", "--password"), ordinary_ok=False
+            )
+        elif command == "wget":
+            segment = _command_flag_value(
+                segment, 0, ("--http-password",), ordinary_ok=False
+            )
+        elif command == "curl":
+            segment = _curl_user(segment, 0)
+        elif command == "psexec":
+            segment = _command_flag_value(segment, 0, ("-p",), ordinary_ok=False)
+        elif command == "htpasswd":
+            segment = _htpasswd(segment, 0)
+        elif command == "net use":
+            segment = _net_use(segment, 0)
+        elif command == "convertto-securestring":
+            segment = _convert_secure(segment, 0)
+        elif command == "openssl":
+            segment = _openssl_pass(segment, 0)
+        elif command == "echo":
+            segment = _echo_stdin(segment, 0)
+        elif command == "kubectl":
+            segment = _from_literal(segment, 0)
+        out.append(segment)
+        cursor = segment_end
+    out.append(body[cursor:])
+    return "".join(out)
 
 def _value_context(body: str, start: int, separator: str) -> str:
-    prefix = body[:start]
-    if "?" in prefix or "#" in prefix or (start > 0 and body[start - 1] == "&"):
+    cursor = start - 1
+    while cursor >= 0 and body[cursor] in " \t":
+        cursor -= 1
+    previous = body[cursor] if cursor >= 0 else ""
+    if previous and previous in "?&#":
         return "query"
-    if ";" in prefix and prefix.rstrip().endswith(";"):
+    if previous == ";":
         return "ado"
     if separator.lower().startswith("%3d"):
         return "env"
     if separator == "=":
-        before = prefix.rstrip()
-        if before.endswith(("-e", "export")) or (
-            start > 0 and body[start - 1] in " \t"
-        ):
-            return "env"
         return "env"
-    if prefix.lstrip().startswith("{"):
+    if previous and previous in "{[,:":
         return "json"
     return "yaml"
-
 
 def _value_span(
     body: str, start: int, key: str, separator: str, context: str
@@ -1238,13 +1306,6 @@ def _value_span(
     return end, body[start:end]
 
 
-def _scan_inner_text(text: str) -> str:
-    header = _header_redaction(text)
-    if header is not None:
-        return header
-    return _scan_key_values(text)
-
-
 def _redact_named_value_pairs(text: str) -> str:
     index = 0
     while True:
@@ -1297,158 +1358,203 @@ def _redact_named_value_pairs(text: str) -> str:
         index = vcursor + len(_placeholder("secret")) + 2
 
 
-def _scan_key_values(body: str) -> str:
-    if "=" not in body and ":" not in body and "%3d" not in body.lower():
+
+def _scan_key_values(body: str, depth: int = 0) -> str:
+    if (
+        "=" not in body
+        and ":" not in body
+        and "%3d" not in body
+        and "%3D" not in body
+    ):
         return body
     out: list[str] = []
-    index = 0
-    length = len(body)
-    while index < length:
-        char = body[index]
+    # Each frame is (text, index, end, depth, closing). Closing is appended
+    # when the frame is exhausted, which lets quoted values nest without
+    # Python recursion.
+    stack: list[tuple[str, int, int, int, str]] = [(body, 0, len(body), depth, "")]
+    while stack:
+        current, index, end, frame_depth, closing = stack[-1]
+        if index >= end:
+            stack.pop()
+            if closing:
+                out.append(closing)
+            continue
+        char = current[index]
         start = index
+        if char == "[" and current.startswith(PLACEHOLDER_PREFIX, index):
+            close = current.find("]", index)
+            if close >= 0:
+                out.append(current[index : close + 1])
+                stack[-1] = (current, close + 1, end, frame_depth, closing)
+                continue
         if char in "'\"":
             quote = char
-            end = index + 1
-            while end < length:
-                if body[end] == "\\":
-                    end += 2
+            key_end = index + 1
+            while key_end < end:
+                if current[key_end] == "\\":
+                    key_end += 2
                     continue
-                if body[end] == quote:
+                if current[key_end] == quote:
                     break
-                end += 1
-            if end >= length:
-                out.append(body[index:])
-                break
-            key = body[index + 1 : end]
-            cursor = end + 1
-            after_key = end + 1
+                key_end += 1
+            if key_end >= end:
+                out.append(current[index:])
+                stack[-1] = (current, end, end, frame_depth, closing)
+                continue
+            key = current[index + 1 : key_end]
+            cursor = key_end + 1
+            after_key = key_end + 1
         elif char.isalpha() or char == "_":
             cursor = index
-            while cursor < length:
-                if body[cursor].isalnum() or body[cursor] in "_-[]":
+            while cursor < end:
+                if current[cursor].isalnum() or current[cursor] in "_-[]":
                     cursor += 1
                     continue
                 if (
-                    body[cursor] == "%"
-                    and cursor + 2 < length
-                    and all(item in _HEX for item in body[cursor + 1 : cursor + 3])
-                    and chr(int(body[cursor + 1 : cursor + 3], 16)).isalnum()
+                    current[cursor] == "%"
+                    and cursor + 2 < end
+                    and all(item in _HEX for item in current[cursor + 1 : cursor + 3])
+                    and chr(int(current[cursor + 1 : cursor + 3], 16)).isalnum()
                 ):
                     cursor += 3
                     continue
                 break
-            key = body[index:cursor]
+            key = current[index:cursor]
             after_key = cursor
         else:
             out.append(char)
-            index += 1
+            stack[-1] = (current, index + 1, end, frame_depth, closing)
             continue
         cursor = after_key
-        while cursor < length and body[cursor] in " \t":
+        while cursor < end and current[cursor] in " \t":
             cursor += 1
         separator = ""
-        if cursor < length and body[cursor] in ":=":
-            separator = body[cursor]
+        if cursor < end and current[cursor] in ":=":
+            separator = current[cursor]
             cursor += 1
-        elif body.startswith("%3D", cursor) or body.startswith("%3d", cursor):
-            separator = body[cursor : cursor + 3]
+        elif current.startswith("%3D", cursor) or current.startswith("%3d", cursor):
+            separator = current[cursor : cursor + 3]
             cursor += 3
         if not separator:
             if char in "'\"":
                 out.append(char)
-                out.append(_scan_inner_text(key))
-                out.append(char)
+                header = _header_redaction(key)
+                if header is not None:
+                    out.append(header)
+                    out.append(char)
+                elif frame_depth < _MAX_NESTING:
+                    stack[-1] = (current, after_key, end, frame_depth, closing)
+                    stack.append((key, 0, len(key), frame_depth + 1, char))
+                    continue
+                else:
+                    out.append(key)
+                    out.append(char)
             else:
-                out.append(body[start:after_key])
-            index = after_key
+                out.append(current[start:after_key])
+            stack[-1] = (current, after_key, end, frame_depth, closing)
             continue
         value_start = cursor
-        while value_start < length and body[value_start] in " \t":
+        while value_start < end and current[value_start] in " \t":
             value_start += 1
         normalized_key = _decode_key(key)
         sensitive = is_sensitive_key(key)
         if normalized_key == "code":
-            context = _value_context(body, start, separator)
-            value_end, value = _value_span(body, value_start, key, separator, context)
-            if context == "query" and not (value.isdigit() and len(value) <= 3):
-                out.append(body[start:value_start])
-                out.append(_placeholder("query_secret"))
-                index = value_end
-                continue
+            context = _value_context(current, start, separator)
+            if context == "query":
+                value_end, value = _value_span(
+                    current, value_start, key, separator, context
+                )
+                if not (value.isdigit() and len(value) <= 3):
+                    out.append(current[start:value_start])
+                    out.append(_placeholder("query_secret"))
+                    stack[-1] = (current, value_end, end, frame_depth, closing)
+                    continue
         if normalized_key == "key" and not sensitive:
-            context = _value_context(body, start, separator)
-            value_end, value = _value_span(body, value_start, key, separator, context)
-            if context == "query" and value not in {"value", "title", "disk1"}:
-                out.append(body[start:value_start])
-                out.append(_placeholder("query_secret"))
-                index = value_end
-                continue
+            context = _value_context(current, start, separator)
+            if context == "query":
+                value_end, value = _value_span(
+                    current, value_start, key, separator, context
+                )
+                if value not in {"value", "title", "disk1"}:
+                    out.append(current[start:value_start])
+                    out.append(_placeholder("query_secret"))
+                    stack[-1] = (current, value_end, end, frame_depth, closing)
+                    continue
         if not sensitive:
-            if value_start < length and body[value_start] in "'\"":
-                quote = body[value_start]
+            if value_start < end and current[value_start] in "'\"":
+                quote = current[value_start]
                 value_end, value = _value_span(
-                    body, value_start, key, separator, _value_context(body, start, separator)
+                    current, value_start, key, separator,
+                    _value_context(current, start, separator),
                 )
-                out.append(body[start : value_start + 1])
-                out.append(_scan_inner_text(value))
-                if value_end - 1 >= value_start and body[value_end - 1] == quote:
-                    out.append(quote)
-                index = value_end
+                out.append(current[start : value_start + 1])
+                header = _header_redaction(value)
+                if header is not None:
+                    out.append(header)
+                    if value_end - 1 >= value_start and current[value_end - 1] == quote:
+                        out.append(quote)
+                elif frame_depth < _MAX_NESTING:
+                    has_close = value_end - 1 >= value_start and current[value_end - 1] == quote
+                    stack[-1] = (current, value_end, end, frame_depth, closing)
+                    stack.append((value, 0, len(value), frame_depth + 1, quote if has_close else ""))
+                    continue
+                else:
+                    out.append(value)
+                    if value_end - 1 >= value_start and current[value_end - 1] == quote:
+                        out.append(quote)
+                stack[-1] = (current, value_end, end, frame_depth, closing)
                 continue
-            if value_start < length and body[value_start] in "{[":
-                value_end, value = _value_span(
-                    body, value_start, key, separator, _value_context(body, start, separator)
-                )
-                out.append(body[start:value_start])
-                out.append(_scan_key_values(value))
-                index = value_end
-                continue
-            out.append(body[start:value_start])
-            index = value_start
+            out.append(current[start:value_start])
+            stack[-1] = (current, value_start, end, frame_depth, closing)
             continue
-        context = _value_context(body, start, separator)
-        value_end, value = _value_span(body, value_start, key, separator, context)
+        context = _value_context(current, start, separator)
+        value_end, value = _value_span(current, value_start, key, separator, context)
         if not _ordinary_value(key, value):
             if normalized_key in {"cookie", "set_cookie"}:
                 inner = value
-                out.append(body[start:value_start])
-                if value_start < length and body[value_start] in "'\"":
-                    quote = body[value_start]
+                out.append(current[start:value_start])
+                if value_start < end and current[value_start] in "'\"":
+                    quote = current[value_start]
                     out.append(quote)
                     out.append(_redact_cookie_value(inner))
                     out.append(quote)
                 else:
                     out.append(_redact_cookie_value(inner))
-                index = value_end
+                stack[-1] = (current, value_end, end, frame_depth, closing)
                 continue
             kind = "query_secret" if context == "query" else "secret"
-            out.append(body[start:value_start])
-            if value_start < length and body[value_start] in "'\"":
-                quote = body[value_start]
+            out.append(current[start:value_start])
+            if value_start < end and current[value_start] in "'\"":
+                quote = current[value_start]
                 out.append(quote)
                 out.append(_placeholder(kind))
                 out.append(quote)
             else:
                 out.append(_placeholder(kind))
-            index = value_end
+            stack[-1] = (current, value_end, end, frame_depth, closing)
             continue
-        if value_start < length and body[value_start] in "'\"":
-            quote = body[value_start]
-            out.append(body[start : value_start + 1])
-            out.append(_scan_inner_text(value))
-            if value_end - 1 >= value_start and body[value_end - 1] == quote:
-                out.append(quote)
-            index = value_end
+        if value_start < end and current[value_start] in "'\"":
+            quote = current[value_start]
+            out.append(current[start : value_start + 1])
+            header = _header_redaction(value)
+            if header is not None:
+                out.append(header)
+                if value_end - 1 >= value_start and current[value_end - 1] == quote:
+                    out.append(quote)
+            elif frame_depth < _MAX_NESTING:
+                has_close = value_end - 1 >= value_start and current[value_end - 1] == quote
+                stack[-1] = (current, value_end, end, frame_depth, closing)
+                stack.append((value, 0, len(value), frame_depth + 1, quote if has_close else ""))
+                continue
+            else:
+                out.append(value)
+                if value_end - 1 >= value_start and current[value_end - 1] == quote:
+                    out.append(quote)
+            stack[-1] = (current, value_end, end, frame_depth, closing)
             continue
-        if value_start < length and body[value_start] in "{[":
-            out.append(body[start:value_start])
-            out.append(_scan_key_values(value))
-            index = value_end
-            continue
-        out.append(body[start:value_start])
-        index = value_start
+        out.append(current[start:value_start])
+        stack[-1] = (current, value_start, end, frame_depth, closing)
     return "".join(out)
-
 
 def _luhn(digits: str) -> bool:
     total = 0
@@ -1515,6 +1621,52 @@ def _redact_simple_pii(body: str) -> str:
         index = max(index + 1, end)
     return body
 
+def _redact_xml_elements(text: str) -> str:
+    lower = text.lower()
+    if "</" not in lower:
+        return text
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        start = text.find("<", index)
+        if start < 0:
+            out.append(text[index:])
+            break
+        out.append(text[index:start])
+        cursor = start + 1
+        closing = cursor < len(text) and text[cursor] == "/"
+        if closing:
+            cursor += 1
+        name_start = cursor
+        while cursor < len(text) and (text[cursor].isalnum() or text[cursor] in "_:-"):
+            cursor += 1
+        name = text[name_start:cursor]
+        tag_end = text.find(">", cursor)
+        if (
+            not name
+            or closing
+            or tag_end < 0
+            or text[tag_end - 1] == "/"
+            or not is_sensitive_key(name)
+        ):
+            out.append(text[start : tag_end + 1] if tag_end >= 0 else text[start:])
+            index = tag_end + 1 if tag_end >= 0 else len(text)
+            continue
+        if lower.find("</", tag_end + 1) < 0:
+            out.append(text[start:])
+            break
+        close_tag = f"</{name.lower()}>"
+        close = lower.find(close_tag, tag_end + 1)
+        if close < 0:
+            out.append(text[start : tag_end + 1])
+            index = tag_end + 1
+            continue
+        out.append(text[start : tag_end + 1])
+        out.append(_placeholder("secret"))
+        out.append(text[close : close + len(close_tag)])
+        index = close + len(close_tag)
+    return "".join(out)
+
 def _redact_password_flags(body: str) -> str:
     index = 0
     while True:
@@ -1576,6 +1728,7 @@ def _scan_line(line: str, state: _State) -> str:
         return f"{header}{newline}"
     body = _redact_urls(body)
     body = _redact_commands(body)
+    body = _redact_xml_elements(body)
     body = _redact_password_flags(body)
     body = _redact_named_value_pairs(body)
     if body.lstrip().startswith(('{\\"', '[\\"')):

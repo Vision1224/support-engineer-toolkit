@@ -63,7 +63,14 @@ extra_keep = [
 ]
 for text in extra_keep:
     keep.setdefault(text, {"text": text, "source": "coordinator 02:53Z list"})
-
+extra_hide = [
+    ("xml element password", "<password>XmlFake31</password>", "XmlFake31")
+]
+for label, text, secret in extra_hide:
+    hide.setdefault(
+        text,
+        {"label": label, "text": text, "secret": secret, "source": "held-out probe Dec 28"},
+    )
 with open(os.path.join(HERE, "must_hide.json"), "w", encoding="utf-8") as handle:
     json.dump(list(hide.values()), handle, indent=1, ensure_ascii=False)
 with open(os.path.join(HERE, "must_keep.json"), "w", encoding="utf-8") as handle:

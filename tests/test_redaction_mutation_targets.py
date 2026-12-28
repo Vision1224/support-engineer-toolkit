@@ -37,6 +37,9 @@ def test_card_length_and_luhn_boundaries(card, redacted):
         ("Basic Zm9vYmFy", "Basic Zm9vYmFy"),
         ("Basic YQ==", "Basic YQ=="),
         ("Basic !!!", "Basic !!!"),
+        ("Basic -p", "Basic -p"),
+        ("Basic /health", "Basic /health"),
+        ("Basic password_file", "Basic password_file"),
         (
             "Proxy-Authorization: Basic YWJjOmRlZg==",
             "Proxy-Authorization: Basic [REDACTED:authorization]",

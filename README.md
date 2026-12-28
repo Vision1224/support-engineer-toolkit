@@ -171,7 +171,7 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 
 | Placeholder | Forms replaced |
 | --- | --- |
-| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `SMTP_PASS=...`, `db_pass=...`, `*_PASSPHRASE=...`, `*_CREDENTIALS=...`, `BASIC_AUTH=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields, JSON text such as `{"db_password": "..."}` and `{"private_key_id": "..."}`, JSON/YAML `name`/`value` environment pairs such as `[{"name":"DB_PASSWORD","value":"..."}]`, YAML `secretKey: ...` and `password: \|`/`>` block scalars, YAML anchors on secret values, a YAML comment between a key and its indented value, Azure `AccountKey=...`, and ADO.NET `Password=...` values |
+| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `SMTP_PASS=...`, `db_pass=...`, `*_PASSPHRASE=...`, `*_CREDENTIALS=...`, `BASIC_AUTH=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields, JSON text such as `{"db_password": "..."}` and `{"private_key_id": "..."}`, JSON/YAML `name`/`value` environment pairs such as `[{"name":"DB_PASSWORD","value":"..."}]`, YAML `secretKey: ...` and `password: \|`/`>` block scalars, YAML anchors on secret values, a YAML comment between a key and its indented value, Azure `AccountKey=...`, ADO.NET `Password=...` values, and XML elements named like `password`, `token`, or `secret` such as `<password>...</password>` |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM`, `Authorization: Token ...`, and standalone `Basic ...` values that decode to `user:password` (for example `curl -H 'Basic ...'`) |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
 | `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` values of the form `user:password` |
@@ -221,9 +221,10 @@ formats need a new rule and a test. Diagnostics are redacted too and never
 include the raw input line.
 
 Redaction is idempotent: `redact(redact(x)) == redact(x)` for every rule.
-The patterns are linear-time; the test suite exercises 1 MiB adversarial
-lines (repeated quotes, `a-`, `a:`, `a@`, `a/`, letters, and base64) with a
-one-second bound.
+The patterns are linear-time. The test suite exercises 1 MiB adversarial
+lines built from repeated quotes, separators, brackets, key words, commands,
+letters, and base64 with a one-second bound; nested values are scanned
+iteratively with a fixed nesting limit.
 
 ## Bounded resources
 
@@ -336,7 +337,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              497 regression tests
+tests/              895 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```
