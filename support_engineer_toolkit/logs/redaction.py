@@ -273,7 +273,7 @@ _YAML_BLOCK_RE = re.compile(
 # URL userinfo, including an empty user and passwords containing ``/`` or
 # ``@``. The host/path is captured so it can be preserved.
 _URL_USERINFO_RE = re.compile(
-    r"(?i)\b([a-z][a-z0-9+.-]*://)([^\s:@/]+)?:([^\s]*?)@"
+    r"(?i)(?<![A-Za-z0-9+.-])\b([a-z][a-z0-9+.-]*+://)([^\s:@/]++)?:([^\s]*?)@"
     r"((?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s@]*)?)"
     r"(?=$|[\s,;)\]}\"'<>])"
 )
@@ -286,19 +286,20 @@ _ENV_COMMAND_WORDS = (
     "mysql|mysqldump|node|npm|podman|psql|python|python3|redis-cli|rsync|"
     "scp|sh|sqlcmd|ssh|sudo|wget"
 )
+_COMMAND_WORDS = tuple(_ENV_COMMAND_WORDS.split("|")) + ("psexec",)
 # ``export DB_PASSWORD=value`` / ``GITHUB_TOKEN=value``. Query-string forms are
 # left to ``_QUERY_SECRET_RE``. A value followed by a known command keeps the
 # command readable; otherwise an unquoted value with spaces is redacted as a
 # whole.
-_ENV_COMMAND_RE = re.compile(rf"(?i)\s+(?:{_ENV_COMMAND_WORDS})\b")
-_NEXT_ASSIGNMENT_RE = re.compile(r"[ \t]+[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:]")
+_ENV_COMMAND_RE = re.compile(rf"(?i)\s++(?:{_ENV_COMMAND_WORDS})\b")
+_NEXT_ASSIGNMENT_RE = re.compile(r"[ \t]++[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:]")
 _ENV_ASSIGN_RE = re.compile(
     r"(?i)(?<![?&])\b((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)"
     r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|"
     r"(?!\[REDACTED:)([^\s'\"&,;]+)([ \t]+[^\r\n]*)?)"
 )
 _SECRET_KV_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_] )\b([A-Za-z_][A-Za-z0-9_-]*)\b([ \t]*[=:][ \t]*)"
+    r"(?i)(?<![A-Za-z0-9_-])\b([A-Za-z_][A-Za-z0-9_-]*+)\b([ \t]*[=:][ \t]*)"
     r"(?:([\"'])(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))(.*?)\3|"
     r"(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))"
     r"([^ \t\r\n&'\"](?:(?!\s+[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:])[^\r\n&;])*))"
@@ -314,14 +315,14 @@ _QUOTED_JSON_ESCAPED_SINGLE_RE = re.compile(
     r"(?P<value_quote>\\')(?P<value>.*?)(?P=value_quote)"
 )
 _QUOTED_JSON_DOUBLE_RE = re.compile(
-    r'(?P<key_quote>\\?")(?P<key>(?:[^"\\]|\\.)+?)(?P=key_quote)'
+    r'(?<!\\)(?P<key_quote>")(?P<key>(?:[^"\\]++|\\.)*+)(?P=key_quote)'
     r'(?P<separator>\s*:\s*)'
-    r'(?P<value_quote>\\?")(?P<value>(?:[^"\\]|\\.)*)(?P=value_quote)'
+    r'(?<!\\)(?P<value_quote>")(?P<value>(?:[^"\\]++|\\.)*+)(?P=value_quote)'
 )
 _QUOTED_JSON_SINGLE_RE = re.compile(
-    r"(?P<key_quote>\\?')(?P<key>(?:[^'\\]|\\.)+?)(?P=key_quote)"
+    r"(?<!\\)(?P<key_quote>')(?P<key>(?:[^'\\]++|\\.)*+)(?P=key_quote)"
     r"(?P<separator>\s*:\s*)"
-    r"(?P<value_quote>\\?')(?P<value>(?:[^'\\]|\\.)*)(?P=value_quote)"
+    r"(?<!\\)(?P<value_quote>')(?P<value>(?:[^'\\]++|\\.)*+)(?P=value_quote)"
 )
 # ADO.NET and Azure connection strings use ``;`` as the separator. Keep the
 # rest of the connection string readable.
@@ -697,114 +698,256 @@ def is_sensitive_key(key: str) -> bool:
     return any(normalized.endswith(suffix) for suffix in _SENSITIVE_SUFFIXES)
 
 
+def _sub_if(pattern, replacement, text: str, condition: bool = True) -> str:
+    return pattern.sub(replacement, text) if condition else text
+
+
+def _might_contain_secret_key(lower: str) -> bool:
+    if any(token in lower for token in _SENSITIVE_NAME_TOKENS):
+        return True
+    if any(key in lower for key in _SENSITIVE_KEYS):
+        return True
+    return any(token in lower for token in ("_pass", "_passphrase", "_credentials", "basic_auth"))
+
+
 def redact_text(text: str) -> str:
     """Redact credentials and personal data from one string."""
     if not text:
         return text
+    lower = text.lower()
     result = _redact_yaml_block_scalars(text)
     result = _redact_yaml_next_line_scalars(result)
     result = _redact_yaml_secret_data(result)
-    result = _PRIVATE_KEY_RE.sub(_placeholder("private_key"), result)
-    result = _AWS_ACCESS_KEY_RE.sub(_placeholder("aws_access_key_id"), result)
-    result = _AWS_SECRET_RE.sub(
-        lambda m: f"{m.group(1)} {_placeholder('aws_secret_access_key')}", result
+    result = _sub_if(
+        _PRIVATE_KEY_RE,
+        _placeholder("private_key"),
+        result,
+        "-----BEGIN" in result,
     )
-    result = _GITHUB_TOKEN_RE.sub(_placeholder("github_token"), result)
-    result = _SLACK_TOKEN_RE.sub(_placeholder("slack_token"), result)
-    result = _GOOGLE_API_KEY_RE.sub(_placeholder("google_api_key"), result)
-    result = _STRIPE_KEY_RE.sub(_placeholder("stripe_key"), result)
-    result = _OPENAI_KEY_RE.sub(_placeholder("openai_key"), result)
-    result = _SLACK_WEBHOOK_RE.sub(
-        lambda m: f"{m.group(1)}{_placeholder('slack_webhook')}", result
+    result = _sub_if(
+        _AWS_ACCESS_KEY_RE,
+        _placeholder("aws_access_key_id"),
+        result,
+        "AKIA" in result or "ASIA" in result,
     )
-    result = _JWT_RE.sub(_placeholder("jwt"), result)
-    result = _BEARER_RE.sub(lambda m: f"{m.group(1)} {_placeholder('bearer_token')}", result)
-    result = _AUTH_SCHEME_RE.sub(
+    result = _sub_if(
+        _AWS_SECRET_RE,
+        lambda m: f"{m.group(1)} {_placeholder('aws_secret_access_key')}",
+        result,
+        "secret" in lower,
+    )
+    result = _sub_if(
+        _GITHUB_TOKEN_RE,
+        _placeholder("github_token"),
+        result,
+        "github_pat_" in result or any(f"gh{kind}_" in result for kind in "pousr"),
+    )
+    result = _sub_if(_SLACK_TOKEN_RE, _placeholder("slack_token"), result, "xox" in result)
+    result = _sub_if(
+        _GOOGLE_API_KEY_RE,
+        _placeholder("google_api_key"),
+        result,
+        "AIza" in result,
+    )
+    result = _sub_if(
+        _STRIPE_KEY_RE,
+        _placeholder("stripe_key"),
+        result,
+        "sk_live_" in result or "sk_test_" in result,
+    )
+    result = _sub_if(
+        _OPENAI_KEY_RE,
+        _placeholder("openai_key"),
+        result,
+        "sk-" in result,
+    )
+    result = _sub_if(
+        _SLACK_WEBHOOK_RE,
+        lambda m: f"{m.group(1)}{_placeholder('slack_webhook')}",
+        result,
+        "hooks.slack.com" in lower,
+    )
+    result = _sub_if(_JWT_RE, _placeholder("jwt"), result, "eyJ" in result)
+    result = _sub_if(
+        _BEARER_RE,
+        lambda m: f"{m.group(1)} {_placeholder('bearer_token')}",
+        result,
+        "bearer" in lower,
+    )
+    result = _sub_if(
+        _AUTH_SCHEME_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)} {_placeholder('authorization')}"
             f"{_trailing_quote(m.group(3))}"
         ),
         result,
+        any(
+            token in lower
+            for token in ("authorization", "basic", "digest", "negotiate", "ntlm", "token")
+        ),
     )
-    result = _BASIC_CREDENTIAL_RE.sub(_redact_basic_credential, result)
-    result = _COOKIE_HEADER_RE.sub(_redact_cookie_header, result)
-    result = _COMMAND_PASSWORD_RE.sub(
+    result = _sub_if(
+        _BASIC_CREDENTIAL_RE,
+        _redact_basic_credential,
+        result,
+        "basic" in lower,
+    )
+    result = _sub_if(
+        _COOKIE_HEADER_RE,
+        _redact_cookie_header,
+        result,
+        "cookie" in lower,
+    )
+    result = _sub_if(
+        _COMMAND_PASSWORD_RE,
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
+        any(word in lower for word in _COMMAND_WORDS),
     )
-    result = _CURL_USER_RE.sub(
+    result = _sub_if(
+        _CURL_USER_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}:{_placeholder('command_password')}"
             f"{_trailing_quote(m.group(3))}"
         ),
         result,
+        "curl" in lower,
     )
-    result = _LONG_PASSWORD_RE.sub(
+    result = _sub_if(
+        _LONG_PASSWORD_RE,
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
+        "--password" in lower,
     )
-    result = _FROM_LITERAL_RE.sub(
+    result = _sub_if(
+        _FROM_LITERAL_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{m.group(3)}={_placeholder('secret')}{m.group(2)}"
         ),
         result,
+        "--from-literal" in lower,
     )
-    result = _HTPASSWD_RE.sub(
+    result = _sub_if(
+        _HTPASSWD_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
             f"{m.group(2)}{m.group(4)}"
         ),
         result,
+        "htpasswd" in lower,
     )
-    result = _NET_USE_RE.sub(
+    result = _sub_if(
+        _NET_USE_RE,
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
+        "net use" in lower,
     )
-    result = _CONVERT_SECURE_RE.sub(
+    result = _sub_if(
+        _CONVERT_SECURE_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
             f"{m.group(2)}{m.group(4)}"
         ),
         result,
+        "convertto-securestring" in lower,
     )
-    result = _OPENSSL_PASS_RE.sub(
+    result = _sub_if(
+        _OPENSSL_PASS_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{m.group(3)}"
             f"{_placeholder('command_password')}{m.group(3)}"
         ),
         result,
+        "-passout" in lower or "-passin" in lower,
     )
-    result = _ECHO_STDIN_RE.sub(
+    result = _sub_if(
+        _ECHO_STDIN_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
             f"{m.group(2)}{m.group(4)}"
         ),
         result,
+        "echo" in lower,
     )
-    result = _URL_USERINFO_RE.sub(
-        lambda m: f"{m.group(1)}{_placeholder('credentials')}@{m.group(4)}", result
+    result = _sub_if(
+        _URL_USERINFO_RE,
+        lambda m: f"{m.group(1)}{_placeholder('credentials')}@{m.group(4)}",
+        result,
+        "://" in result,
     )
-    result = _CONNECTION_SECRET_RE.sub(_redact_connection_secret, result)
-    result = _ENV_ASSIGN_RE.sub(_redact_env_assignment, result)
-    result = _ENCODED_KV_RE.sub(
-        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('query_secret')}", result
+    result = _sub_if(
+        _CONNECTION_SECRET_RE,
+        _redact_connection_secret,
+        result,
+        "=" in result
+        and any(key in lower for key in ("password", "pwd", "accountkey", "sharedaccesskey")),
     )
-    result = _CLOUD_SIGNATURE_RE.sub(
+    result = _sub_if(
+        _ENV_ASSIGN_RE,
+        _redact_env_assignment,
+        result,
+        "=" in result,
+    )
+    result = _sub_if(
+        _ENCODED_KV_RE,
+        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('query_secret')}",
+        result,
+        "%3" in lower,
+    )
+    result = _sub_if(
+        _CLOUD_SIGNATURE_RE,
         lambda m: (
             f"{m.group(1)}{m.group(2)}{m.group(3)}"
             f"{_placeholder('query_secret')}{m.group(3)}"
         ),
         result,
+        "x-amz" in lower or "x-goog" in lower,
     )
-    result = _QUOTED_JSON_ESCAPED_DOUBLE_RE.sub(_redact_quoted_json_kv, result)
-    result = _QUOTED_JSON_ESCAPED_SINGLE_RE.sub(_redact_quoted_json_kv, result)
-    result = _QUOTED_JSON_DOUBLE_RE.sub(_redact_quoted_json_kv, result)
-    result = _QUOTED_JSON_SINGLE_RE.sub(_redact_quoted_json_kv, result)
-    result = _SECRET_KV_RE.sub(_redact_secret_kv, result)
-    result = _QUERY_SECRET_RE.sub(_redact_query, result)
-    result = _EMAIL_RE.sub(_placeholder("email"), result)
-    result = _SSN_RE.sub(_placeholder("ssn"), result)
-    return _redact_cards(result)
+    result = _sub_if(
+        _QUOTED_JSON_ESCAPED_DOUBLE_RE,
+        _redact_quoted_json_kv,
+        result,
+        '\\"' in result,
+    )
+    result = _sub_if(
+        _QUOTED_JSON_ESCAPED_SINGLE_RE,
+        _redact_quoted_json_kv,
+        result,
+        "\\'" in result,
+    )
+    result = _sub_if(
+        _QUOTED_JSON_DOUBLE_RE,
+        _redact_quoted_json_kv,
+        result,
+        '"' in result,
+    )
+    result = _sub_if(
+        _QUOTED_JSON_SINGLE_RE,
+        _redact_quoted_json_kv,
+        result,
+        "'" in result,
+    )
+    result = _sub_if(
+        _SECRET_KV_RE,
+        _redact_secret_kv,
+        result,
+        _might_contain_secret_key(lower),
+    )
+    result = _sub_if(
+        _QUERY_SECRET_RE,
+        _redact_query,
+        result,
+        "?" in result or "&" in result,
+    )
+    result = _sub_if(_EMAIL_RE, _placeholder("email"), result, "@" in result)
+    has_digit = any(char in result for char in "0123456789")
+    result = _sub_if(
+        _SSN_RE,
+        _placeholder("ssn"),
+        result,
+        has_digit and "-" in result,
+    )
+    return _redact_cards(result) if has_digit else result
 
 
 def redact_value(value: Any, *, max_depth: int = 32) -> Any:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import string
+import time
 from datetime import date
 
 import pytest
@@ -21,6 +22,8 @@ from support_engineer_toolkit.logs.diagnostics import DiagnosticSink
 from support_engineer_toolkit.logs.redaction import redact_text
 
 PROPERTY = settings(max_examples=25, deadline=1000, derandomize=True)
+TIME_PROPERTY = settings(max_examples=10, deadline=2000, derandomize=True)
+_ONE_MIB = 1_048_576
 
 _MONTH_ABBR = (
     "",
@@ -381,3 +384,19 @@ def test_dst_reject_never_produces_a_record(year, kind, minute, second, source):
     assert records == []
     assert stats.records == 0
     assert sink.counts() == {expected: 1}
+
+
+_TIME_PATTERNS = ('\\"', "a-", "a:", "a@", "a/", "a", "QUJD")
+
+
+@TIME_PROPERTY
+@given(
+    pattern=st.sampled_from(_TIME_PATTERNS),
+    size=st.integers(min_value=1, max_value=_ONE_MIB),
+)
+def test_redaction_time_bound(pattern, size):
+    text = (pattern * ((size // len(pattern)) + 1))[:size]
+    start = time.perf_counter()
+    redact_text(text)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.0, f"{pattern!r} size={size} took {elapsed:.3f}s"
