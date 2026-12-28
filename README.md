@@ -171,12 +171,12 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 
 | Placeholder | Forms replaced |
 | --- | --- |
-| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields, JSON text such as `{"db_password": "..."}` and `{"private_key_id": "..."}`, YAML `secretKey: ...` and `password: \|`/`>` block scalars, Azure `AccountKey=...`, and ADO.NET `Password=...` values |
+| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `SMTP_PASS=...`, `db_pass=...`, `*_PASSPHRASE=...`, `*_CREDENTIALS=...`, `BASIC_AUTH=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields, JSON text such as `{"db_password": "..."}` and `{"private_key_id": "..."}`, JSON/YAML `name`/`value` environment pairs such as `[{"name":"DB_PASSWORD","value":"..."}]`, YAML `secretKey: ...` and `password: \|`/`>` block scalars, YAML anchors on secret values, a YAML comment between a key and its indented value, Azure `AccountKey=...`, and ADO.NET `Password=...` values |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM`, `Authorization: Token ...`, and standalone `Basic ...` values that decode to `user:password` (for example `curl -H 'Basic ...'`) |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
 | `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` values of the form `user:password` |
 | `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, `SameSite` are kept |
-| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` values are redacted unless they are short numeric status codes such as `?code=200`, and `key` only when the value looks secret-like, so `?key=value` stays readable |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, bracketed keys such as `?user[password]=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` values are redacted unless they are short numeric status codes such as `?code=200`, and `key` only when the value looks secret-like, so `?key=value` stays readable |
 | `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
 | `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
 | `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...` and `.../workflows/...` |
@@ -208,8 +208,11 @@ readable. Descriptor suffixes such as `_count`,
 and attributes survive. Generic field names such as `code` and `key` are not
 treated as secret by name because they are often ordinary identifiers. A
 `mysql -p...` or `sshpass -p...` value is redacted only inside those commands,
-so an unrelated `-p 8080` stays readable. `secret: false` and prose such as
-`user changed password: success` stay readable.
+so an unrelated `-p 8080` stays readable; capital `-P` is a port flag. Small
+counts and port numbers for `pass`, `sid`, and `session` stay readable (for
+example `pass=120`, `sid=1 event`), while larger values are redacted.
+`secret: false` and prose such as `user changed password: success` stay
+readable.
 
 **Redaction is pattern based.** It recognises the forms above and cannot
 guarantee that every possible secret shape is found. It is defense in depth,
@@ -218,6 +221,9 @@ formats need a new rule and a test. Diagnostics are redacted too and never
 include the raw input line.
 
 Redaction is idempotent: `redact(redact(x)) == redact(x)` for every rule.
+The patterns are linear-time; the test suite exercises 1 MiB adversarial
+lines (repeated quotes, `a-`, `a:`, `a@`, `a/`, letters, and base64) with a
+one-second bound.
 
 ## Bounded resources
 
@@ -330,7 +336,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              413 regression tests
+tests/              490 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

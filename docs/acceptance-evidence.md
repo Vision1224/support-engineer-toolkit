@@ -518,9 +518,41 @@ $ python3 -m pytest tests/test_properties.py
 41 passed
 
 $ python3 -m pytest
-413 passed
+490 passed
 
 $ scripts/verify.sh
-413 passed
+490 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+```
+
+
+## 17. Second review: linear-time redaction, more forms, fewer false positives
+
+A second review found quadratic regular expressions on adversarial lines,
+additional environment/nested forms, and some over-redaction. The fixes are
+committed after the property-test work on the same branch.
+
+- Hot patterns now avoid repeated start positions and unbounded backtracking.
+  Seven 1 MiB adversarial lines are tested under one second, and a Hypothesis
+  property adds a generated time bound.
+- Environment names such as `SMTP_PASS`, `db_pass`, `*_PASSPHRASE`,
+  `*_CREDENTIALS`, and `BASIC_AUTH` are recognised.
+- JSON/YAML `name`/`value` environment pairs, YAML anchors, YAML comments
+  between a key and its value, bracketed query keys, and values after `&` or
+  `;` in environment assignments are redacted.
+- Small counts, port numbers, and capital `-P` port flags stay readable:
+  `pass=120`, `sid=1 event`, and `mysql -P 3306` are unchanged.
+- Mutation-target tests cover Luhn parity and the 13/19 digit card limits,
+  Basic credential decoding, `Proxy-Authorization`, the `?code=` value
+  boundary, and YAML helpers preserving the rest of the text.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest
+490 passed
+
+$ scripts/verify.sh
+490 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 ```

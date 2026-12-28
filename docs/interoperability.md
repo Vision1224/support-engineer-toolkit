@@ -181,7 +181,7 @@ Recognised forms:
 | `[REDACTED:bearer_token]` | `Bearer ...` |
 | `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` `user:password` |
 | `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; cookie names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, and `SameSite` are kept |
-| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-*`, `X-Goog-*`, percent-encoded `password%3D...`; `code` values are redacted unless they are short numeric status codes, and `key` only when the value looks secret-like |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, bracketed keys such as `?user[password]=`, `X-Amz-*`, `X-Goog-*`, percent-encoded `password%3D...`; `code` values are redacted unless they are short numeric status codes, and `key` only when the value looks secret-like |
 | `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
 | `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
 | `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...`, `.../workflows/...` |
@@ -191,7 +191,8 @@ Recognised forms:
 | `[REDACTED:private_key]` | PEM private-key blocks, including truncated headers with no END line and PGP `PRIVATE KEY BLOCK` |
 
 The transformation is idempotent: `redact(redact(x)) == redact(x)`. This is
-tested for every rule. Redaction is pattern based: it recognises the forms
+tested for every rule. Patterns are linear-time; 1 MiB adversarial lines are
+covered with a one-second bound. Redaction is pattern based: it recognises the forms
 above and can miss other shapes. Homoglyph or fullwidth key names, zero-width
 characters inside key names, base64-encoded config text, and key names split
 across fields are out of scope. Redaction reduces accidental disclosure but
