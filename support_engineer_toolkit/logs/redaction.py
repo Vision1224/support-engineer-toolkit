@@ -30,6 +30,21 @@ _PRIVATE_END_RE = re.compile(
     r"(?<!-)-{4,}\s*end\s+[a-z0-9 ]{0,80}?private key[a-z0-9 ]{0,80}-{4,}", re.IGNORECASE
 )
 
+# ``cat a.pem b.pem`` can join an END line to the next BEGIN line. The END
+# pattern would take both runs of hyphens and hide the second BEGIN.
+_PRIVATE_JOIN_RE = re.compile(
+    r"((?<!-)-{4,}\s*end\s+[a-z0-9 ]{0,80}?private key[a-z0-9 ]{0,80}-{4,5})(?=-{4,}\s*begin)",
+    re.IGNORECASE,
+)
+# An access key ID has a fixed shape, so it ends at the first other character.
+_AWS_KEY_ID_RE = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])")
+_SLACK_WEBHOOK_RE = re.compile(
+    r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
+)
+# A host and port closed by the end of a quoted JSON string is a whole URL.
+_QUOTED_AUTHORITY_RE = re.compile(
+    r"""(?:localhost|\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):\d{1,5}"\s*[,}\]]"""
+)
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -480,7 +495,7 @@ def _redact_cookie_value(value: str) -> str:
             continue
         eq = body.find("=")
         if eq < 0:
-            pieces.append(part)
+            pieces.append(_redact_simple_pii(_redact_known_tokens(part)))
             continue
         name = body[:eq].strip()
         if name.lower() in _COOKIE_ATTRS or name.startswith("$"):
@@ -633,6 +648,13 @@ def _yaml_scan(line: str, state: _State) -> str:
         state.data_indent = None
         state.pending_key = None
         return line
+    if (
+        state.data_indent is not None
+        and body.lstrip().startswith("{")
+        and body.strip() != "{}"
+        and _indent(body) > state.data_indent
+    ):
+        return f"{body[: _indent(body)]}{_placeholder('secret')}{newline}"
     parsed = _split_yaml_key(body)
     if parsed:
         indent, key, _separator, rest = parsed
@@ -717,6 +739,8 @@ def _redact_private_blocks(text: str, state: _State | None = None) -> str:
         expanded = text.replace("\\r\\n", "\r\n").replace("\\n", "\n")
         cleaned = _redact_private_blocks(expanded, state)
         return cleaned.replace("\r\n", "\\r\\n").replace("\n", "\\n")
+    if "private key" in text.lower():
+        text = _PRIVATE_JOIN_RE.sub(r"\1 ", text)
     if state is not None and state.private_block:
         lower = text.lower()
         end_match = _PRIVATE_END_RE.search(lower) if "private key" in lower else None
@@ -901,6 +925,10 @@ def _redact_urls(body: str) -> str:
             start = scheme_marker + 2
         else:
             start = marker + 3
+        if _QUOTED_AUTHORITY_RE.match(body, start):
+            out.append(body[index:start])
+            index = start
+            continue
         next_marker = body.find("://", start)
         run_end = len(body) if next_marker < 0 else next_marker
         at = body.rfind("@", start, run_end)
@@ -994,6 +1022,7 @@ def _redact_known_tokens(body: str) -> str:
     )
     if not any(marker in body for marker in markers) and "secret" not in body.lower():
         return body
+    body = _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), body)
     out: list[str] = []
     index = 0
     while index < len(body):
@@ -1099,30 +1128,7 @@ def _redact_known_tokens(body: str) -> str:
 
 
 def _redact_slack_webhooks(body: str) -> str:
-    marker = "hooks.slack.com/"
-    index = 0
-    out: list[str] = []
-    while True:
-        found = body.find(marker, index)
-        if found < 0:
-            out.append(body[index:])
-            return "".join(out)
-        path_start = found + len(marker)
-        prefix = next(
-            (path for path in ("services/", "workflows/") if body.startswith(path, path_start)),
-            None,
-        )
-        if prefix is None:
-            out.append(body[index:path_start])
-            index = path_start
-            continue
-        value_start = path_start + len(prefix)
-        path_end = value_start
-        while path_end < len(body) and body[path_end] not in " \t\r\n\"'<>":
-            path_end += 1
-        out.append(body[index:value_start])
-        out.append(_placeholder("slack_webhook"))
-        index = path_end
+    return _SLACK_WEBHOOK_RE.sub(lambda match: match.group(1) + _placeholder("slack_webhook"), body)
 
 
 def _command_flag_value(

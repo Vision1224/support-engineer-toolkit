@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import stat
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -159,11 +161,22 @@ def _write_report(
     Path(path).write_bytes(_utf8_bytes(payload))
 
 
+def _is_redirected_stdin(destination: Path) -> bool:
+    """Whether ``destination`` is the regular file that stdin is reading."""
+    try:
+        source = os.fstat(sys.stdin.fileno())
+        return stat.S_ISREG(source.st_mode) and os.path.samestat(source, destination.stat())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def _output_aliases_input(output: str, inputs: Sequence[str]) -> bool:
     destination = Path(output)
     resolved_output = destination.resolve()
-    for source in inputs:
+    for source in inputs or ["-"]:
         if source == "-":
+            if _is_redirected_stdin(destination):
+                return True
             continue
         input_path = Path(source)
         if resolved_output == input_path.resolve():
