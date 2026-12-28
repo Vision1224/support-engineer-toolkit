@@ -518,10 +518,10 @@ $ python3 -m pytest tests/test_properties.py
 41 passed
 
 $ python3 -m pytest
-490 passed
+497 passed
 
 $ scripts/verify.sh
-490 passed
+497 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 ```
 
@@ -550,9 +550,9 @@ Evidence commands:
 
 ```text
 $ python3 -m pytest
-490 passed
+497 passed
 
 $ scripts/verify.sh
-490 passed
+497 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 ```
