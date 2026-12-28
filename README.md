@@ -196,8 +196,9 @@ Field names that contain `password`, `passwd`, `pwd`, `secret`, `token`,
 `apikey`, `accessKey`, `accountKey`, `private_key`, or `private_key_id` in any
 case style (`secretKey`, `dbPassword`, `clientSecret`, `client_secret`,
 `APIKEY`), or that are exactly `pass`, are replaced wholesale, including in
-nested JSON and RFC 5424 structured data, and plain nested YAML. The same key
-detection applies to JSON text embedded in a message string. Unquoted values
+nested JSON and RFC 5424 structured data, and plain nested YAML, including
+YAML values on the next indented line. The same key detection applies to JSON
+text embedded in a message string. Unquoted values
 stop at the next `key=` assignment, `&`, or `;`, so `session=closed key=disk1`
 keeps both fields. Status words such as `closed`, `expired`, and `none` stay
 readable. Descriptor suffixes such as `_count`,
@@ -326,7 +327,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              371 regression tests
+tests/              372 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

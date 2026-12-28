@@ -16,6 +16,14 @@ def test_nested_yaml_password_is_redacted():
     assert "password: [REDACTED:secret]" in cleaned
 
 
+def test_yaml_password_value_on_next_indented_line_is_redacted():
+    text = "password:\n  Zq7NextLineYaml\n"
+    cleaned = redact_text(text)
+    assert "Zq7NextLineYaml" not in cleaned
+    assert cleaned == "password:\n  [REDACTED:secret]\n"
+    assert redact_text(cleaned) == cleaned
+
+
 def test_aws_style_secret_without_equals_is_redacted():
     secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY0001"
     text = f"secret {secret} used"

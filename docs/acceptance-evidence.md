@@ -458,18 +458,21 @@ Defects fixed:
 3. `session=closed key=disk1` no longer becomes `session=[REDACTED:secret]`.
    Unquoted values stop at the next `key=` assignment, `&`, or `;`, and status
    words such as `closed`, `expired`, and `none` stay readable.
+4. A sensitive YAML key with an empty value and a scalar on the next indented
+   line is redacted again, without treating a non-sensitive parent mapping as
+   the owner of the nested key.
 
 Evidence commands:
 
 ```text
 $ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
-6 failed, 32 passed   # initial red run of the three fixes
+7 failed, 32 passed   # initial red runs of the four fixes
 
 $ python3 -m pytest
-371 passed
+372 passed
 
 $ scripts/verify.sh
-371 passed
+372 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 ```
 

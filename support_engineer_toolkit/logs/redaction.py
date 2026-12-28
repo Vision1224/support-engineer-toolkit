@@ -255,6 +255,12 @@ _CLOUD_SIGNATURE_RE = re.compile(
 # ``data``/``stringData`` blocks so arbitrary data keys are redacted.
 _YAML_KIND_RE = re.compile(r"(?i)^(\s*)kind:\s*(.*?)\s*$")
 _YAML_DATA_RE = re.compile(r"(?i)^(\s*)(data|stringData):\s*(?:#.*)?$")
+_YAML_EMPTY_VALUE_RE = re.compile(
+    r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(?:#.*)?$"
+)
+_YAML_MAPPING_LINE_RE = re.compile(
+    r"^[ \t]*[A-Za-z_][A-Za-z0-9_-]*[ \t]*:[ \t]+\S"
+)
 _YAML_ENTRY_RE = re.compile(r"^(\s*)([^:\s][^:]*)(:\s*)(.*?)(\s*)$")
 _YAML_BLOCK_RE = re.compile(
     r"^(?P<indent>[ \t]*)(?P<dash>-\s+)?"
@@ -431,6 +437,49 @@ def _redact_yaml_block_scalars(text: str) -> str:
                 index += 1
                 continue
             break
+    return "".join(cleaned)
+
+
+def _redact_yaml_next_line_scalars(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    cleaned: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        body = line.rstrip("\r\n")
+        match = _YAML_EMPTY_VALUE_RE.match(body)
+        if not match or not is_sensitive_key(match.group(2)):
+            cleaned.append(line)
+            index += 1
+            continue
+        if index + 1 >= len(lines):
+            cleaned.append(line)
+            index += 1
+            continue
+        next_line = lines[index + 1]
+        next_body = next_line.rstrip("\r\n")
+        next_newline = next_line[len(next_body) :]
+        if not next_body.strip():
+            cleaned.append(line)
+            index += 1
+            continue
+        leading = next_body[: len(next_body) - len(next_body.lstrip(" \t"))]
+        if len(leading) <= len(match.group(1)):
+            cleaned.append(line)
+            index += 1
+            continue
+        value = next_body.strip()
+        if (
+            value.startswith(PLACEHOLDER_PREFIX)
+            or value.lower() in _STATUS_VALUES
+            or _YAML_MAPPING_LINE_RE.match(next_body)
+        ):
+            cleaned.append(line)
+            index += 1
+            continue
+        cleaned.append(line)
+        cleaned.append(f"{leading}{_placeholder('secret')}{next_newline}")
+        index += 2
     return "".join(cleaned)
 
 
@@ -640,6 +689,7 @@ def redact_text(text: str) -> str:
     if not text:
         return text
     result = _redact_yaml_block_scalars(text)
+    result = _redact_yaml_next_line_scalars(result)
     result = _redact_yaml_secret_data(result)
     result = _PRIVATE_KEY_RE.sub(_placeholder("private_key"), result)
     result = _AWS_ACCESS_KEY_RE.sub(_placeholder("aws_access_key_id"), result)

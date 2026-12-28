@@ -186,7 +186,7 @@ Recognised forms:
 | `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
 | `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...`, `.../workflows/...` |
 | `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user and passwords containing `/` or `@` |
-| `[REDACTED:secret]` | `password=`, `pass=`, `token=`, `export DB_PASSWORD=`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=`, `--from-literal=KEY=`, `kind: Secret` data/stringData values, sensitive nested keys, JSON text such as `{"db_password": "..."}`, YAML `secretKey:` and block scalars, Azure `AccountKey=...`, ADO.NET `Password=...` |
+| `[REDACTED:secret]` | `password=`, `pass=`, `token=`, `export DB_PASSWORD=`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=`, `--from-literal=KEY=`, `kind: Secret` data/stringData values, sensitive nested keys, JSON text such as `{"db_password": "..."}`, YAML `secretKey:`, block scalars, and next-line scalar values, Azure `AccountKey=...`, ADO.NET `Password=...` |
 | `[REDACTED:aws_secret_access_key]` | a 40-or-more-character AWS secret after the word `secret` with no `=` |
 | `[REDACTED:private_key]` | PEM private-key blocks, including truncated headers with no END line and PGP `PRIVATE KEY BLOCK` |
 
