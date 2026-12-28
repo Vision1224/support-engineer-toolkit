@@ -148,6 +148,9 @@ _STATUS_VALUES = frozenset(
         "valid",
     }
 )
+_VALUE_ENDS_AT_WHITESPACE_KEYS = frozenset(
+    {"session", "session_id", "sessionid", "sid"}
+)
 _NON_SECRET_KEY_SUFFIXES = tuple(
     f"_{suffix}"
     for suffix in (
@@ -572,6 +575,16 @@ def _redact_secret_kv(match: re.Match[str]) -> str:
     value = (match.group(4) or match.group(5) or "").strip()
     if value.lower() in _STATUS_VALUES:
         return match.group(0)
+    unquoted = match.group(5)
+    if unquoted:
+        split = re.match(r"(\S+)([ \t]+)(.*)", unquoted, re.DOTALL)
+        if split and split.group(1).lower() in _STATUS_VALUES:
+            return match.group(0)
+        if split and normalized in _VALUE_ENDS_AT_WHITESPACE_KEYS:
+            return (
+                f"{key}{match.group(2)}{_placeholder('secret')}"
+                f"{split.group(2)}{split.group(3)}"
+            )
     if (
         normalized in {"authorization", "proxy_authorization"}
         and (value.startswith(PLACEHOLDER_PREFIX) or _AUTH_VALUE_SCHEME_RE.match(value))

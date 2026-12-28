@@ -477,3 +477,50 @@ demo manifest: deterministic=true, redaction_verified=true, formats_verified=tru
 ```
 
 No runtime dependencies were added and `requires-python` is unchanged.
+
+
+## 16. Property-based tests (branch `openhands/log-ingest-fixes`)
+
+The test extra pins `hypothesis==6.112.1` exactly. That release declares
+`Requires-Python: >=3.8`, so it installs on the project's lowest supported
+Python (3.11) and older interpreters. No environment markers were needed
+because one pin covers the supported range. Hypothesis is not a runtime
+dependency and `requires-python` is unchanged.
+
+Property settings are small and deterministic: `max_examples=25`,
+`deadline=1000` ms, and `derandomize=True`. The tests are offline and use only
+generated fake values.
+
+Properties covered:
+
+- A generated fake secret never appears in the serialized record stream,
+  ingest report, or diagnostics for 36 supported field/form cases across
+  RFC 5424, RFC 3164, JSON Lines, and access logs. Malformed inputs are also
+  checked.
+- A generated 40-or-more-character AWS-style secret after the word `secret`
+  is redacted.
+- `redact_text` is idempotent for generated printable text.
+- Ordinary log words, status values, flags, and false-positive field names
+  stay unchanged.
+- RFC 3164 and naive JSON Lines local times in DST gaps and overlaps never
+  produce a record under `--ambiguous-time reject`; they emit
+  `nonexistent_local_time` or `ambiguous_local_time`.
+
+Hypothesis found one real over-redaction: `session=closed -p` became
+`session=[REDACTED:secret]`. The exact input now has a permanent ordinary
+regression test, and the fix preserves the status word plus the following
+flag.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest tests/test_properties.py
+41 passed
+
+$ python3 -m pytest
+413 passed
+
+$ scripts/verify.sh
+413 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+```

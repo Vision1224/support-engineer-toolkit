@@ -279,8 +279,11 @@ fake and non-functional.
 ## Tests
 
 ```bash
+python -m pip install -e '.[test]'
 python -m pytest
 ```
+
+The test extra pins `hypothesis==6.112.1`; it is not a runtime dependency.
 
 The suite covers parser format handling, timezone normalization, malformed
 records, cross-format interoperability, redaction, resource limits, CLI
@@ -327,7 +330,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              372 regression tests
+tests/              413 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

@@ -13,7 +13,8 @@ authors = [{ name = "Support Engineering Toolkit contributors" }]
 dependencies = []
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+# 6.112.1 declares Requires-Python >=3.8, so it installs on Python 3.11.
+test = ["pytest>=8", "hypothesis==6.112.1"]
 tz = ["tzdata>=2024.1"]
 
 [project.scripts]
