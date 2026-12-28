@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from support_engineer_toolkit.logs.diagnostics import DiagnosticSink
@@ -108,3 +110,13 @@ def test_field_count_truncation_emits_diagnostic(ingest_text):
     assert list(result.records[0].fields) == ["a", "b"]
     assert result.diagnostics.counts() == {"fields_truncated": 1}
     assert "dropped 3" in result.diagnostics.items[0].detail
+
+
+def test_many_small_objects_are_bounded_quickly():
+    """The ordinal fallback counter must not be built for every dictionary."""
+    record = {"items": [{} for _ in range(10_000)]}
+    start = time.perf_counter()
+    bounded = _truncate_value(record, Limits().max_field_chars)
+    elapsed = time.perf_counter() - start
+    assert bounded == record
+    assert elapsed < 1.0, f"10,000 empty objects took {elapsed:.3f}s"

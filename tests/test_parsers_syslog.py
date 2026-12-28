@@ -142,3 +142,9 @@ def test_rfc3164_applies_default_timezone(parse_one):
 )
 def test_detect_format(line, expected):
     assert detect_format(line) == expected
+
+
+@pytest.mark.parametrize("structured", ["-", '[x@1 a="b"]'])
+def test_rfc5424_bom_is_removed_after_the_framing_space(parse_one, structured):
+    record = parse_one("rfc5424", f"<34>1 2024-01-02T03:04:05Z host app 1 ID {structured} \ufeffHello")
+    assert record.message == "Hello"

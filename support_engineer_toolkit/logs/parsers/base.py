@@ -54,10 +54,10 @@ def parse_pid(value: str | int | None) -> int | None:
 
 
 def clean_message(value: str) -> str:
-    """Remove a UTF-8 BOM and a single RFC 5424 framing space."""
+    """Remove a single RFC 5424 framing space, then a UTF-8 BOM."""
     text = value
-    text = text.removeprefix("\ufeff")
     text = text.removeprefix(" ")
+    text = text.removeprefix("\ufeff")
     return text
 
 

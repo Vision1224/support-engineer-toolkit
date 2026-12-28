@@ -154,7 +154,7 @@ def _truncate_value(
         # Keys are only ever added, so each search can resume where the last
         # one for the same stem stopped instead of retrying taken suffixes.
         next_free: dict[tuple[str, int], int] = {}
-        next_ordinal = 10 ** max(limit - 1, 0)
+        next_ordinal: int | None = None
         for key, item in value.items():
             original = truncate_text(str(key), limit)
             emitted = original
@@ -172,6 +172,10 @@ def _truncate_value(
                     # The key budget is too small to encode another distinct
                     # name, so use an ordinal key and report it. Values are
                     # retained and no earlier value is overwritten.
+                    # Building the counter is slow for a large limit, so it
+                    # waits until a dictionary actually needs it.
+                    if next_ordinal is None:
+                        next_ordinal = 10 ** max(limit - 1, 0)
                     while f"~{next_ordinal}" in bounded:
                         next_ordinal += 1
                     emitted = f"~{next_ordinal}"
