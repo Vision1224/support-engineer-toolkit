@@ -283,3 +283,100 @@ set.demo/v1 manifest with a stable SHA-256
 ```
 
 No runtime dependencies were added and `requires-python` is unchanged.
+
+## 12. Second post-review corrections (branch `openhands/log-ingest-fixes`)
+
+An independent check with unseen forms found further redaction gaps. This
+section records the corrections delivered on the same branch.
+
+Defects fixed:
+
+1. Login-tool passwords: `sshpass -p...` and `docker`/`podman`/`helm login`
+   `-p...`/`--password...`, scoped so unrelated `-p 8080` ports stay readable.
+2. Cookie headers: `Cookie:` and `Set-Cookie:` values are redacted per cookie,
+   while names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`,
+   `HttpOnly`, `Secure`, and `SameSite` are kept. The match stops at the end of
+   the header value.
+3. URL userinfo: any scheme, an empty user (`redis://:pass@host`), and
+   passwords containing `/` or `@`.
+4. JSON Lines keys containing `password`, `passwd`, `pwd`, `secret`, `token`,
+   `apikey`, or `private_key` in any case style, nested at any depth, with
+   descriptor suffixes such as `_count` excluded.
+5. Environment assignments: `export DB_PASSWORD=...`, `DB_PASSWORD=...`, and
+   `GITHUB_TOKEN=...`.
+6. False positives kept readable: `secret: false`, `user changed password:
+   success`, `?code=200`, and `/search?key=value&page=2`.
+
+New regression file `tests/test_redaction_more_gaps.py` builds synthetic logs
+and asserts the fake secrets appear in no record, report, or diagnostic.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest tests/test_redaction_more_gaps.py
+28 failed, 14 passed   # before the fix
+42 passed              # after the fix
+
+$ python3 -m pytest
+288 passed
+
+$ scripts/verify.sh
+288 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+
+$ scripts/demo.sh
+set.demo/v1 manifest with a stable SHA-256
+```
+
+No runtime dependencies were added and `requires-python` is unchanged.
+
+## 13. Third post-review corrections (branch `openhands/log-ingest-fixes`)
+
+A third independent set of synthetic credential forms found further gaps. This
+section records the corrections delivered on the same branch.
+
+Defects fixed:
+
+1. URL-encoded and form-encoded values: `password%3D...`, fully encoded
+   `...%26pass%3D...`, `user=a&pass=...`, `X-Amz-Signature`,
+   `X-Amz-Credential`, `X-Amz-Security-Token`, and `X-Goog-*` query values.
+2. Unquoted `password:` values with spaces or punctuation now redact the whole
+   value instead of only the first word.
+3. Environment prefixes before commands such as `PGPASSWORD=... psql ...`.
+4. Kubernetes `kubectl --from-literal=KEY=VALUE` and YAML `kind: Secret`
+   `data`/`stringData` entries, including arbitrary data keys.
+5. Login and admin tools: `sshpass -pVALUE`, `echo ... | docker login
+   --password-stdin`, `az login -p`, `htpasswd -b`, `net use`, `psexec`,
+   `ConvertTo-SecureString ... -AsPlainText`, and
+   `openssl -passout/-passin pass:...`.
+6. Vendor keys: `sk_live_`/`sk_test_`, `sk-proj-`/`sk-`, and Slack webhook
+   URLs.
+7. Lowercase `cookie:`/`set-cookie:` headers and cookies inside JSON
+   `{"headers": {"Cookie": "..."}}`.
+
+Out of scope and documented in the README: homoglyph or fullwidth key names,
+zero-width characters inside key names, base64-encoded config text, and a key
+name split across multiple fields.
+
+New regression file `tests/test_redaction_tools_and_vendor.py` builds
+synthetic inputs and asserts the fake secrets appear in no output.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest tests/test_redaction_tools_and_vendor.py
+24 failed, 8 passed   # initial red run, 32 cases
+42 passed             # final, after follow-up cases
+
+$ python3 -m pytest
+330 passed
+
+$ scripts/verify.sh
+330 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+
+$ scripts/demo.sh
+set.demo/v1 manifest with a stable SHA-256
+```
+
+No runtime dependencies were added and `requires-python` is unchanged.

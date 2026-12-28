@@ -162,12 +162,13 @@ operational or configuration error.
 ## 7. Redaction
 
 Redaction runs in this order: private keys, provider tokens, JWTs, bearer
-tokens, `Authorization`/`Proxy-Authorization` schemes, `mysql -p...` and
-`curl -u user:...` command passwords, URL credentials, key/value secrets,
-query secrets, email addresses, SSNs, then Luhn-valid card numbers. Nested
-mapping keys that conventionally hold secrets (`password`, `token`, `api_key`,
-`authorization`, `auth`, `session`, `session_id`, `sid`, `signature`, `sig`,
-`cookie`, and suffixes such as `_password`) are replaced wholesale.
+tokens, `Authorization`/`Proxy-Authorization` schemes, cookie headers, command
+passwords (`mysql`, `sshpass`, `docker`/`podman`/`helm login`), `curl -u`,
+generic `--password`, URL userinfo, environment assignments, key/value
+secrets, query secrets, email addresses, SSNs, then Luhn-valid card numbers.
+Nested mapping keys containing `password`, `passwd`, `pwd`, `secret`, `token`,
+`apikey`, or `private_key` in any case style are replaced wholesale, except
+descriptor names ending in `_count`, `_type`, `_name`, and similar.
 
 Recognised forms:
 
@@ -175,15 +176,21 @@ Recognised forms:
 | --- | --- |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...` |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
-| `[REDACTED:command_password]` | `mysql -p...`, `mysqldump -p...`, `mariadb -p...`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
-| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=` |
-| `[REDACTED:credentials]` | `https://user:pass@host` |
-| `[REDACTED:secret]` | `password=`, `token=`, `--password=`, sensitive nested keys |
+| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; cookie names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, and `SameSite` are kept |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-*`, `X-Goog-*`, percent-encoded `password%3D...`; `code` and `key` only when the value looks secret-like |
+| `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
+| `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
+| `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...`, `.../workflows/...` |
+| `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user and passwords containing `/` or `@` |
+| `[REDACTED:secret]` | `password=`, `pass=`, `token=`, `export DB_PASSWORD=`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=`, `--from-literal=KEY=`, `kind: Secret` data/stringData values, sensitive nested keys |
 
 The transformation is idempotent: `redact(redact(x)) == redact(x)`. This is
 tested for every rule. Redaction is pattern based: it recognises the forms
-above and can miss other shapes. It reduces accidental disclosure but does not
-replace source-side hygiene.
+above and can miss other shapes. Homoglyph or fullwidth key names, zero-width
+characters inside key names, base64-encoded config text, and key names split
+across fields are out of scope. Redaction reduces accidental disclosure but
+does not replace source-side hygiene.
 
 ## 8. Bounded resources
 

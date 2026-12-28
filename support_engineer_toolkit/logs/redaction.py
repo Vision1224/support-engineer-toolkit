@@ -18,6 +18,7 @@ _SENSITIVE_KEYS = frozenset(
     {
         "password",
         "passwd",
+        "pass",
         "pwd",
         "secret",
         "client_secret",
@@ -61,6 +62,81 @@ _SENSITIVE_SUFFIXES = (
     "_private_key",
     "_client_secret",
 )
+_SENSITIVE_NAME_TOKENS = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "apikey",
+    "privatekey",
+)
+_COOKIE_ATTRIBUTES = frozenset(
+    {
+        "path",
+        "domain",
+        "expires",
+        "max-age",
+        "secure",
+        "httponly",
+        "samesite",
+        "priority",
+        "partitioned",
+        "comment",
+        "version",
+    }
+)
+_QUERY_SECRET_KEYS = frozenset(
+    {
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "client_secret",
+        "password",
+        "passwd",
+        "pass",
+        "pwd",
+        "secret",
+        "authorization",
+        "session_id",
+        "session",
+        "sid",
+        "signature",
+        "sig",
+        "auth",
+        "code",
+        "key",
+        "x_amz_signature",
+        "x_amz_credential",
+        "x_amz_security_token",
+        "x_goog_signature",
+        "x_goog_credential",
+        "x_goog_security_token",
+    }
+)
+_AMBIGUOUS_QUERY_KEYS = frozenset({"code", "key"})
+_NON_SECRET_KEY_SUFFIXES = tuple(
+    f"_{suffix}"
+    for suffix in (
+        "count",
+        "total",
+        "size",
+        "length",
+        "limit",
+        "enabled",
+        "flag",
+        "ttl",
+        "expiry",
+        "expires",
+        "timeout",
+        "type",
+        "name",
+    )
+)
 
 _PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -70,6 +146,11 @@ _AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
 _GITHUB_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")
 _SLACK_TOKEN_RE = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 _GOOGLE_API_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")
+_STRIPE_KEY_RE = re.compile(r"\bsk_(?:live|test)_[A-Za-z0-9]{8,}\b")
+_OPENAI_KEY_RE = re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b")
+_SLACK_WEBHOOK_RE = re.compile(
+    r"(?i)(https://hooks\.slack\.com/(?:services|workflows)/)[^\s'\"<>]+"
+)
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+([A-Za-z0-9._~+/=-]{8,})")
 # ``Authorization: Basic <base64>`` and its proxies. Bearer is handled above so
@@ -77,29 +158,90 @@ _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+([A-Za-z0-9._~+/=-]{8,})")
 _AUTH_SCHEME_RE = re.compile(
     r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)(basic|digest|negotiate|ntlm)\s+([^\s,;]+)"
 )
-# ``mysql -uroot -p<password>``. Scoped to the client command so that a bare
-# ``-p 8080`` (for example ``python -m http.server -p 8080``) stays readable.
-_MYSQL_PASSWORD_RE = re.compile(
-    r"(?i)\b((?:mysql|mysqldump|mariadb|mariadb-dump)\b[^\n]*?\s-p)(['\"]?)([^\s'\"]+)\2"
+# ``mysql -p...``, ``sshpass -p...``, and login-tool ``-p``/``--password``
+# flags. Scoped to these commands so that a bare ``-p 8080`` (for example
+# ``python -m http.server -p 8080``) stays readable.
+_COMMAND_PASSWORD_RE = re.compile(
+    r"(?i)\b((?:mysql|mysqldump|mariadb|mariadb-dump|sshpass|psexec|az\s+login|"
+    r"docker\s+login|podman\s+login|helm(?:\s+registry)?\s+login)"
+    r"\b[^\n]*?\s(?:-p(?:\s+|=)?|--password(?:\s+|=)))(['\"]?)([^\s'\"]+)\2"
 )
 # ``curl -u user:password`` and ``curl --user=user:password``. The user name is
 # not a secret, so it is preserved.
 _CURL_USER_RE = re.compile(
     r"(?i)\b(curl\b[^\n]*?\s(?:-u\s*|--user(?:\s+|=)))([^\s:]+):(\S+)"
 )
-# ``--password value`` (space-separated). The ``=`` form is handled by
-# ``_SECRET_KV_RE``; ``--password-file`` is deliberately not matched.
+# ``--password value`` (space-separated) for tools not in the command list.
+# The ``=`` form is handled by ``_SECRET_KV_RE``; ``--password-file`` is
+# deliberately not matched.
 _LONG_PASSWORD_RE = re.compile(r"(?i)(--password\s+)(['\"]?)([^\s'\"]+)\2")
-_BASIC_AUTH_URL_RE = re.compile(r"(?i)\b((?:https?|ftp)://)([^/\s:@]+):([^/\s@]+)@")
+# ``kubectl create secret ... --from-literal=ANYKEY=VALUE``. Any key holds a
+# secret here, so the key is preserved and only the value is replaced.
+_FROM_LITERAL_RE = re.compile(
+    r"(?i)(--from-literal(?:=|\s+))(['\"]?)([A-Za-z0-9_.-]+)=([^\s'\"]+)\2"
+)
+# ``htpasswd -b FILE USER PASSWORD``.
+_HTPASSWD_RE = re.compile(
+    r"(?i)\b(htpasswd\b[^\n]*?\s-b\b[^\n]*?\s)(['\"]?)([^\s'\"]+)([ \t]*)(?=\r?\n|$)"
+)
+# ``net use \\srv\share PASSWORD /user:name``.
+_NET_USE_RE = re.compile(
+    r"(?i)\b(net\s+use\b[^\n]*?\\\\[^\s]+\s+)(?!(?:[/-]|$))(['\"]?)([^\s'\"]+)\2"
+)
+# PowerShell ``ConvertTo-SecureString 'VALUE' -AsPlainText``.
+_CONVERT_SECURE_RE = re.compile(
+    r"(?i)(ConvertTo-SecureString\s+)(['\"])(.*?)\2(\s+-AsPlainText\b)"
+)
+# ``openssl ... -passout pass:VALUE`` and ``-passin pass:VALUE``.
+_OPENSSL_PASS_RE = re.compile(
+    r"(?i)(?<!\w)(-passout|-passin)(\s+pass:)(['\"]?)([^\s'\"]+)\3"
+)
+# ``echo VALUE | docker login --password-stdin``.
+_ECHO_STDIN_RE = re.compile(
+    r"(?i)(\becho(?:\s+-[A-Za-z]+)*\s+)(['\"]?)([^\s|'\"]+)\2"
+    r"(\s*\|\s*(?:docker|podman)\s+login\b[^\n]*--password-stdin)"
+)
+# Percent-encoded ``password%3DVALUE`` and fully encoded ``...%26pass%3D...``.
+_ENCODED_KV_RE = re.compile(
+    r"(?i)(^|[?&;,\s]|%26)((?:password|passwd|pass|pwd|secret|token|api[_-]?key|"
+    r"client[_-]?secret|private[_-]?key)(?:%3D|%3A))([^&\s'\"]+)"
+)
+# AWS and Google cloud signature parameters, in query or header form.
+_CLOUD_SIGNATURE_RE = re.compile(
+    r"(?i)\b(X-Amz-(?:Signature|Credential|Security-Token)|"
+    r"X-Goog-(?:Signature|Credential|Security-Token))"
+    r"(\s*[=:]\s*)(['\"]?)([^\s'\"&,#]+)\3"
+)
+# YAML Secret documents. The line scanner below tracks ``kind: Secret`` and the
+# ``data``/``stringData`` blocks so arbitrary data keys are redacted.
+_YAML_KIND_RE = re.compile(r"(?i)^(\s*)kind:\s*(.*?)\s*$")
+_YAML_DATA_RE = re.compile(r"(?i)^(\s*)(data|stringData):\s*(?:#.*)?$")
+_YAML_ENTRY_RE = re.compile(r"^(\s*)([^:\s][^:]*)(:\s*)(.*?)(\s*)$")
+# URL userinfo, including an empty user and passwords containing ``/`` or
+# ``@``. The host/path is captured so it can be preserved.
+_URL_USERINFO_RE = re.compile(
+    r"(?i)\b([a-z][a-z0-9+.-]*://)([^\s:@/]+)?:([^\s]*?)@"
+    r"((?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s@]*)?)"
+    r"(?=$|[\s,;)\]}\"'<>])"
+)
+# ``Cookie:`` / ``Set-Cookie:`` header values. Only the value after the header
+# name is touched; the match stops at the end of the line.
+_COOKIE_HEADER_RE = re.compile(r"(?i)(?<![\w-])(set-cookie|cookie)(\s*:\s*)([^\r\n]*)")
+_COOKIE_PAIR_RE = re.compile(r"^(\s*)([^=;\s]+)(\s*=\s*)(.*?)(\s*)$", re.DOTALL)
+# ``export DB_PASSWORD=value`` / ``GITHUB_TOKEN=value``. Query-string forms are
+# left to ``_QUERY_SECRET_RE``.
+_ENV_ASSIGN_RE = re.compile(
+    r"(?i)(?<![?&])\b((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)"
+    r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|(?!\[REDACTED:)([^\s'\"&,;]+))"
+)
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|"
-    r"client[_-]?secret|private[_-]?key)\b(\s*[=:]\s*)(['\"]?)([^\s'\"&,;]{1,})\3"
+    r"(?i)(?<![A-Za-z0-9_] )\b(password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|"
+    r"client[_-]?secret|private[_-]?key)\b(\s*[=:]\s*)"
+    r"(?:([\"'])(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))(.*?)\3|"
+    r"(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))"
+    r"([^ \t\r\n&'\"][^\r\n&]*))"
 )
-_QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|token|"
-    r"api[_-]?key|client[_-]?secret|password|passwd|pwd|secret|authorization|"
-    r"session[_-]?id|session|sid|signature|sig|code|key|auth)=)[^&\s#]+"
-)
+_QUERY_SECRET_RE = re.compile(r"(?i)([?&]([A-Za-z0-9_-]+)=)([^&\s#]+)")
 _EMAIL_RE = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])"
 )
@@ -113,6 +255,141 @@ def _placeholder(kind: str) -> str:
 
 def _trailing_quote(value: str) -> str:
     return value[-1] if value and value[-1] in {"'", '"'} else ""
+
+
+def _normalize_key(key: str) -> str:
+    return key.strip().lower().replace("-", "_")
+
+
+def _name_has_secret_token(name: str) -> bool:
+    compact = _normalize_key(name).replace("_", "")
+    return any(token in compact for token in _SENSITIVE_NAME_TOKENS)
+
+
+def _redact_cookie_pair(part: str) -> str:
+    match = _COOKIE_PAIR_RE.match(part)
+    if not match:
+        return part
+    lead, name, separator, value, trail = match.groups()
+    if not value:
+        return part
+    quote = (
+        value[0]
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}
+        else ""
+    )
+    return f"{lead}{name}{separator}{quote}{_placeholder('cookie')}{quote}{trail}"
+
+
+def _redact_cookie_value(value: str) -> str:
+    parts = re.split(r"(;)", value)
+    cleaned: list[str] = []
+    for part in parts:
+        if part == ";" or not part.strip():
+            cleaned.append(part)
+            continue
+        match = _COOKIE_PAIR_RE.match(part)
+        name = match.group(2).strip().lower() if match else ""
+        if name in _COOKIE_ATTRIBUTES or name.startswith("$"):
+            cleaned.append(part)
+        else:
+            cleaned.append(_redact_cookie_pair(part))
+    return "".join(cleaned)
+
+
+def _redact_cookie_header(match: re.Match[str]) -> str:
+    return f"{match.group(1)}{match.group(2)}{_redact_cookie_value(match.group(3))}"
+
+
+def _redact_cookie_json_value(item: Any, *, max_depth: int) -> Any:
+    if max_depth <= 0:
+        return "[TRUNCATED:depth]"
+    if isinstance(item, str):
+        if "=" in item:
+            redacted = _redact_cookie_value(item)
+            if redacted != item:
+                return redacted
+        return _placeholder("cookie")
+    if isinstance(item, Mapping):
+        return {str(key): _placeholder("cookie") for key in item}
+    if isinstance(item, (list, tuple)):
+        return [
+            _redact_cookie_json_value(entry, max_depth=max_depth - 1)
+            if isinstance(entry, (str, Mapping, list, tuple))
+            else _placeholder("cookie")
+            for entry in item
+        ]
+    return _placeholder("cookie")
+
+
+def _redact_yaml_secret_data(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    in_secret = False
+    data_indent: int | None = None
+    cleaned: list[str] = []
+    for line in lines:
+        body = line.rstrip("\r\n")
+        newline = line[len(body) :]
+        kind = _YAML_KIND_RE.match(body)
+        if kind:
+            value = kind.group(2).split("#", 1)[0].strip().strip("'\"")
+            in_secret = value.lower() == "secret"
+            data_indent = None
+            cleaned.append(line)
+            continue
+        if body.strip() == "---":
+            in_secret = False
+            data_indent = None
+            cleaned.append(line)
+            continue
+        if in_secret:
+            data = _YAML_DATA_RE.match(body)
+            if data:
+                data_indent = len(data.group(1))
+                cleaned.append(line)
+                continue
+            if data_indent is not None:
+                indent = len(body) - len(body.lstrip(" "))
+                if body.strip() and indent <= data_indent:
+                    data_indent = None
+                elif body.strip() and not body.lstrip().startswith("#"):
+                    entry = _YAML_ENTRY_RE.match(body)
+                    if entry:
+                        lead, key, separator, value, trail = entry.groups()
+                        if value and not value.startswith("[REDACTED:"):
+                            cleaned.append(
+                                f"{lead}{key}{separator}{_placeholder('secret')}"
+                                f"{trail}{newline}"
+                            )
+                            continue
+        cleaned.append(line)
+    return "".join(cleaned)
+
+
+def _redact_env_assignment(match: re.Match[str]) -> str:
+    prefix, quote, _, _ = match.groups()
+    name = re.match(r"(?i)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)", prefix)
+    if not name or not is_sensitive_key(name.group(1)):
+        return match.group(0)
+    if quote:
+        return f"{prefix}{quote}{_placeholder('secret')}{quote}"
+    return f"{prefix}{_placeholder('secret')}"
+
+
+def _looks_like_secret(value: str) -> bool:
+    return len(value) >= 12 or (
+        len(value) >= 6 and any(not char.islower() for char in value)
+    )
+
+
+def _redact_query(match: re.Match[str]) -> str:
+    key = _normalize_key(match.group(2))
+    if key not in _QUERY_SECRET_KEYS:
+        return match.group(0)
+    value = match.group(3)
+    if key in _AMBIGUOUS_QUERY_KEYS and not _looks_like_secret(value):
+        return match.group(0)
+    return f"{match.group(1)}{_placeholder('query_secret')}"
 
 
 def _luhn_valid(digits: str) -> bool:
@@ -140,7 +417,11 @@ def _redact_cards(text: str) -> str:
 
 def is_sensitive_key(key: str) -> bool:
     """Return True when a field name conventionally holds a secret."""
-    normalized = key.strip().lower().replace("-", "_")
+    normalized = _normalize_key(key)
+    if any(normalized.endswith(suffix) for suffix in _NON_SECRET_KEY_SUFFIXES):
+        return False
+    if _name_has_secret_token(normalized):
+        return True
     if normalized in _SENSITIVE_KEYS:
         return True
     return any(normalized.endswith(suffix) for suffix in _SENSITIVE_SUFFIXES)
@@ -150,11 +431,17 @@ def redact_text(text: str) -> str:
     """Redact credentials and personal data from one string."""
     if not text:
         return text
-    result = _PRIVATE_KEY_RE.sub(_placeholder("private_key"), text)
+    result = _redact_yaml_secret_data(text)
+    result = _PRIVATE_KEY_RE.sub(_placeholder("private_key"), result)
     result = _AWS_ACCESS_KEY_RE.sub(_placeholder("aws_access_key_id"), result)
     result = _GITHUB_TOKEN_RE.sub(_placeholder("github_token"), result)
     result = _SLACK_TOKEN_RE.sub(_placeholder("slack_token"), result)
     result = _GOOGLE_API_KEY_RE.sub(_placeholder("google_api_key"), result)
+    result = _STRIPE_KEY_RE.sub(_placeholder("stripe_key"), result)
+    result = _OPENAI_KEY_RE.sub(_placeholder("openai_key"), result)
+    result = _SLACK_WEBHOOK_RE.sub(
+        lambda m: f"{m.group(1)}{_placeholder('slack_webhook')}", result
+    )
     result = _JWT_RE.sub(_placeholder("jwt"), result)
     result = _BEARER_RE.sub(lambda m: f"{m.group(1)} {_placeholder('bearer_token')}", result)
     result = _AUTH_SCHEME_RE.sub(
@@ -164,7 +451,8 @@ def redact_text(text: str) -> str:
         ),
         result,
     )
-    result = _MYSQL_PASSWORD_RE.sub(
+    result = _COOKIE_HEADER_RE.sub(_redact_cookie_header, result)
+    result = _COMMAND_PASSWORD_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
     )
@@ -179,12 +467,66 @@ def redact_text(text: str) -> str:
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
     )
-    result = _BASIC_AUTH_URL_RE.sub(lambda m: f"{m.group(1)}{_placeholder('credentials')}@", result)
-    result = _SECRET_KV_RE.sub(
-        lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{_placeholder('secret')}{m.group(3)}",
+    result = _FROM_LITERAL_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{m.group(3)}={_placeholder('secret')}{m.group(2)}"
+        ),
         result,
     )
-    result = _QUERY_SECRET_RE.sub(lambda m: f"{m.group(1)}{_placeholder('query_secret')}", result)
+    result = _HTPASSWD_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
+            f"{m.group(2)}{m.group(4)}"
+        ),
+        result,
+    )
+    result = _NET_USE_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
+        result,
+    )
+    result = _CONVERT_SECURE_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
+            f"{m.group(2)}{m.group(4)}"
+        ),
+        result,
+    )
+    result = _OPENSSL_PASS_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{m.group(3)}"
+            f"{_placeholder('command_password')}{m.group(3)}"
+        ),
+        result,
+    )
+    result = _ECHO_STDIN_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}"
+            f"{m.group(2)}{m.group(4)}"
+        ),
+        result,
+    )
+    result = _URL_USERINFO_RE.sub(
+        lambda m: f"{m.group(1)}{_placeholder('credentials')}@{m.group(4)}", result
+    )
+    result = _ENV_ASSIGN_RE.sub(_redact_env_assignment, result)
+    result = _ENCODED_KV_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('query_secret')}", result
+    )
+    result = _CLOUD_SIGNATURE_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{m.group(3)}"
+            f"{_placeholder('query_secret')}{m.group(3)}"
+        ),
+        result,
+    )
+    result = _SECRET_KV_RE.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}{m.group(3) or ''}"
+            f"{_placeholder('secret')}{m.group(3) or ''}"
+        ),
+        result,
+    )
+    result = _QUERY_SECRET_RE.sub(_redact_query, result)
     result = _EMAIL_RE.sub(_placeholder("email"), result)
     result = _SSN_RE.sub(_placeholder("ssn"), result)
     return _redact_cards(result)
@@ -204,7 +546,10 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
             text_key = str(key)
-            if is_sensitive_key(text_key):
+            normalized = _normalize_key(text_key)
+            if normalized in {"cookie", "set_cookie"}:
+                cleaned[text_key] = _redact_cookie_json_value(item, max_depth=max_depth - 1)
+            elif is_sensitive_key(text_key):
                 cleaned[text_key] = _placeholder("secret")
             else:
                 cleaned[text_key] = redact_value(item, max_depth=max_depth - 1)

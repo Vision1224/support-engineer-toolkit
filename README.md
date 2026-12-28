@@ -171,31 +171,38 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 
 | Placeholder | Forms replaced |
 | --- | --- |
-| `[REDACTED:secret]` | `password=...`, `token=...`, `--password=...`, nested `api_key`/`secret` fields |
+| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM` |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
-| `[REDACTED:command_password]` | `mysql -p...`, `mysqldump -p...`, `mariadb -p...`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
-| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=` |
+| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, `SameSite` are kept |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` and `key` only when the value looks secret-like, so `?code=200` and `?key=value` stay readable |
+| `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
+| `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
+| `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...` and `.../workflows/...` |
 | `[REDACTED:aws_access_key_id]` | `AKIA...`, `ASIA...` |
 | `[REDACTED:github_token]` | `ghp_...`, `github_pat_...` |
 | `[REDACTED:slack_token]` | `xoxb-...` |
 | `[REDACTED:google_api_key]` | `AIza...` |
 | `[REDACTED:jwt]` | three-part JWTs |
-| `[REDACTED:credentials]` | `https://user:pass@host` |
+| `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user (`redis://:pass@host`) and passwords containing `/` or `@` |
 | `[REDACTED:email]` | email addresses |
 | `[REDACTED:ssn]` | `123-45-6789` |
 | `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers |
 | `[REDACTED:private_key]` | PEM private-key blocks |
 
-Field names that conventionally hold secrets (`password`, `token`, `api_key`,
-`authorization`, `auth`, `session`, `session_id`, `sid`, `signature`, `sig`,
-`cookie`, and `_password`/`_token`/`_api_key` style suffixes) are replaced
-wholesale, including in nested JSON and RFC 5424 structured data. Generic field
-names such as `code` and `key` are not treated as secret by name because they
-are often ordinary identifiers; their values are still redacted when they
-appear as query-string parameters or match another rule. A `mysql -p...` value
-is redacted only inside a `mysql`/`mysqldump`/`mariadb` command, so an unrelated
-`-p 8080` stays readable.
+Field names that contain `password`, `passwd`, `pwd`, `secret`, `token`,
+`apikey`, or `private_key` in any case style (`secretKey`, `dbPassword`,
+`client_secret`, `APIKEY`), or that are exactly `pass`, are replaced wholesale,
+including in nested JSON and RFC 5424 structured data. Descriptor suffixes such
+as `_count`, `_type`, and `_name` are excluded, so `token_count` stays
+readable. `Cookie` and
+`Set-Cookie` field values are parsed like their header forms so cookie names
+and attributes survive. Generic field names such as `code` and `key` are not
+treated as secret by name because they are often ordinary identifiers. A
+`mysql -p...` or `sshpass -p...` value is redacted only inside those commands,
+so an unrelated `-p 8080` stays readable. `secret: false` and prose such as
+`user changed password: success` stay readable.
 
 **Redaction is pattern based.** It recognises the forms above and cannot
 guarantee that every possible secret shape is found. It is defense in depth,
@@ -293,6 +300,14 @@ EES evidence.
   password (MySQL itself expects `-pvalue`), an `Authorization:` value with no
   scheme word (for example `Authorization: <base64>`), and arbitrary
   `user:password` strings in access-log `remote_user` are not recognised.
+  Cookie attributes outside the standard set are redacted as cookie values. A
+  URL that already carries userinfo and also has an unencoded `@` in its path
+  is ambiguous; the redactor removes the credential but may keep only the
+  final path segment.
+- Out of scope for this pattern-based redactor: homoglyph and fullwidth key
+  names, zero-width characters inside key names, base64-encoded config text,
+  and a key name split across multiple fields. These need source-side
+  hygiene or a dedicated decoder.
 - Sorting is bounded by `--max-records`; for larger historical merges, sort
   externally after ingest.
 
@@ -309,7 +324,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              246 regression tests
+tests/              330 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```
