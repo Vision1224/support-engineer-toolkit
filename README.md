@@ -131,8 +131,8 @@ the same projection. Combined and common access logs likewise match. See
   microseconds, otherwise nanoseconds.
 - Output format is always `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
 
-An aware input that carries an explicit offset or a `fold` value is never
-treated as ambiguous: the caller already chose an instant.
+An input that already carries an explicit offset is never treated as ambiguous;
+a `fold` value on an aware datetime is respected as-is.
 
 ## Malformed-record handling
 
@@ -309,7 +309,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              243 regression tests
+tests/              246 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

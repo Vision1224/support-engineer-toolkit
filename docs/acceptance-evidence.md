@@ -272,10 +272,10 @@ Evidence commands:
 
 ```text
 $ python3 -m pytest
-243 passed
+246 passed
 
 $ scripts/verify.sh
-243 passed
+246 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 
 $ scripts/demo.sh
