@@ -1,0 +1,3 @@
+<134>1 2024-05-01T12:00:00Z web-01 checkout 1000 REQ-1 [trace@32473 trace_id="abc123" span_id="def456"] order created
+<34>1 2024-05-01T12:00:01Z - - - - - service heartbeat with no hostname
+<34>1 2024-05-01T12:00:02Z host app 123 ID47 [exampleSDID@32473 iut="3" eventSource="Application\"X\""] escaped quote
