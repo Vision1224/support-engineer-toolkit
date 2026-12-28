@@ -189,3 +189,55 @@ def test_cookie_inside_json_is_redacted_but_keeps_name_and_path():
 )
 def test_tool_false_positives_stay_readable(text):
     assert redact_text(text) == text
+
+
+def test_structured_data_and_message_forms_are_redacted(ingest_text):
+    result = ingest_text(
+        '<34>1 2024-05-01T12:00:00Z host app 1 ID - '
+        '[meta password="Zq7StructuredPassword" token="Zq7StructuredToken"] '
+        "password%3DZq7StructuredMessage"
+    )
+    record = result.records[0]
+    blob = json.dumps({"message": record.message, "fields": record.fields}, default=str)
+    for secret in (
+        "Zq7StructuredPassword",
+        "Zq7StructuredToken",
+        "Zq7StructuredMessage",
+    ):
+        assert secret not in blob
+    assert "meta" in blob
+
+
+def test_nested_json_cookie_and_password_are_redacted(ingest_text):
+    payload = json.dumps(
+        {
+            "timestamp": "2024-05-01T12:00:00Z",
+            "message": "password: Zq7NestedMessage",
+            "request": {
+                "headers": {"Cookie": "sid=Zq7NestedCookie; Path=/"},
+                "auth": {"password": "Zq7NestedPassword"},
+            },
+        }
+    )
+    result = ingest_text(payload)
+    record = result.records[0]
+    blob = json.dumps({"message": record.message, "fields": record.fields}, default=str)
+    for secret in ("Zq7NestedMessage", "Zq7NestedCookie", "Zq7NestedPassword"):
+        assert secret not in blob
+    assert "sid=" in blob
+    assert "Path=/" in blob
+
+
+def test_access_user_agent_referer_and_remote_user_are_redacted(ingest_text):
+    result = ingest_text(
+        '192.0.2.10 - bob:Zq7RemotePassword '
+        '[01/May/2024:12:34:56 +0000] "GET /x HTTP/1.1" 200 1 '
+        '"https://ref.example/?sid=Zq7RefererSecret" "curl -u bob:Zq7AgentSecret"'
+    )
+    record = result.records[0]
+    blob = json.dumps({"message": record.message, "fields": record.fields}, default=str)
+    for secret in ("Zq7RemotePassword", "Zq7RefererSecret", "Zq7AgentSecret"):
+        assert secret not in blob
+    assert "bob:" in blob
+    assert "curl -u bob:" in blob
+

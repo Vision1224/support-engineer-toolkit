@@ -174,7 +174,7 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 | `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM` |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
-| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` values of the form `user:password` |
 | `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, `SameSite` are kept |
 | `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` and `key` only when the value looks secret-like, so `?code=200` and `?key=value` stay readable |
 | `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
@@ -297,9 +297,8 @@ EES evidence.
 - There is no tailing, rotation handling, or remote collection.
 - Redaction is pattern-based and best-effort; it is not a substitute for
   keeping secrets out of logs at the source. A space-separated `mysql -p value`
-  password (MySQL itself expects `-pvalue`), an `Authorization:` value with no
-  scheme word (for example `Authorization: <base64>`), and arbitrary
-  `user:password` strings in access-log `remote_user` are not recognised.
+  password (MySQL itself expects `-pvalue`) and an `Authorization:` value with
+  no scheme word (for example `Authorization: <base64>`) are not recognised.
   Cookie attributes outside the standard set are redacted as cookie values. A
   URL that already carries userinfo and also has an unencoded `@` in its path
   is ambiguous; the redactor removes the credential but may keep only the
@@ -324,7 +323,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              330 regression tests
+tests/              333 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

@@ -176,7 +176,7 @@ Recognised forms:
 | --- | --- |
 | `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...` |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
-| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...` |
+| `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` `user:password` |
 | `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; cookie names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, and `SameSite` are kept |
 | `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-*`, `X-Goog-*`, percent-encoded `password%3D...`; `code` and `key` only when the value looks secret-like |
 | `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |

@@ -366,6 +366,13 @@ def _redact_yaml_secret_data(text: str) -> str:
     return "".join(cleaned)
 
 
+def _redact_remote_user(value: str) -> str:
+    user, separator, password = value.partition(":")
+    if separator and password:
+        return f"{redact_text(user)}:{_placeholder('command_password')}"
+    return redact_text(value)
+
+
 def _redact_env_assignment(match: re.Match[str]) -> str:
     prefix, quote, _, _ = match.groups()
     name = re.match(r"(?i)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)", prefix)
@@ -549,6 +556,8 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
             normalized = _normalize_key(text_key)
             if normalized in {"cookie", "set_cookie"}:
                 cleaned[text_key] = _redact_cookie_json_value(item, max_depth=max_depth - 1)
+            elif normalized == "remote_user" and isinstance(item, str):
+                cleaned[text_key] = _redact_remote_user(item)
             elif is_sensitive_key(text_key):
                 cleaned[text_key] = _placeholder("secret")
             else:

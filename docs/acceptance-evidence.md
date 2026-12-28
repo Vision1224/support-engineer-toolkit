@@ -353,6 +353,9 @@ Defects fixed:
    URLs.
 7. Lowercase `cookie:`/`set-cookie:` headers and cookies inside JSON
    `{"headers": {"Cookie": "..."}}`.
+8. Integration coverage for RFC 5424 structured data, nested JSON,
+   access-log user agent, referer, and `remote_user` values of the form
+   `user:password`.
 
 Out of scope and documented in the README: homoglyph or fullwidth key names,
 zero-width characters inside key names, base64-encoded config text, and a key
@@ -366,13 +369,13 @@ Evidence commands:
 ```text
 $ python3 -m pytest tests/test_redaction_tools_and_vendor.py
 24 failed, 8 passed   # initial red run, 32 cases
-42 passed             # final, after follow-up cases
+45 passed             # final, after field integration cases
 
 $ python3 -m pytest
-330 passed
+333 passed
 
 $ scripts/verify.sh
-330 passed
+333 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 
 $ scripts/demo.sh
