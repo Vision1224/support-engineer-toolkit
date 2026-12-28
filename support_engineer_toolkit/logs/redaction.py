@@ -41,10 +41,8 @@ _AWS_KEY_ID_RE = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-
 _SLACK_WEBHOOK_RE = re.compile(
     r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
 )
-# A host and port closed by the end of a quoted JSON string is a whole URL.
-_QUOTED_AUTHORITY_RE = re.compile(
-    r"""(?:localhost|\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):\d{1,5}"\s*[,}\]]"""
-)
+# A flow mapping line, possibly behind YAML anchors or tags.
+_ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -509,6 +507,17 @@ def _redact_cookie_value(value: str) -> str:
     return ";".join(pieces)
 
 
+def _has_text_beside_cookies(body: str) -> bool:
+    """Whether a cookie header line holds anything that is not a cookie."""
+    name, _, value = body.partition(":")
+    if name.strip().lower() not in {"cookie", "set-cookie"}:
+        return False
+    return any(
+        part.strip() and "=" not in part and part.strip().lower() not in _COOKIE_ATTRS
+        for part in value.split(";")
+    )
+
+
 @dataclass
 class _State:
     secret_doc: bool = False
@@ -650,7 +659,7 @@ def _yaml_scan(line: str, state: _State) -> str:
         return line
     if (
         state.data_indent is not None
-        and body.lstrip().startswith("{")
+        and _ANCHORED_FLOW_RE.match(body)
         and body.strip() != "{}"
         and _indent(body) > state.data_indent
     ):
@@ -925,10 +934,6 @@ def _redact_urls(body: str) -> str:
             start = scheme_marker + 2
         else:
             start = marker + 3
-        if _QUOTED_AUTHORITY_RE.match(body, start):
-            out.append(body[index:start])
-            index = start
-            continue
         next_marker = body.find("://", start)
         run_end = len(body) if next_marker < 0 else next_marker
         at = body.rfind("@", start, run_end)
@@ -1022,7 +1027,6 @@ def _redact_known_tokens(body: str) -> str:
     )
     if not any(marker in body for marker in markers) and "secret" not in body.lower():
         return body
-    body = _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), body)
     out: list[str] = []
     index = 0
     while index < len(body):
@@ -1124,7 +1128,7 @@ def _redact_known_tokens(body: str) -> str:
                 continue
         out.append(body[index:end])
         index = end
-    return "".join(out)
+    return _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), "".join(out))
 
 
 def _redact_slack_webhooks(body: str) -> str:
@@ -2353,7 +2357,10 @@ def _scan_line(line: str, state: _State) -> str:
     newline = line[len(body):]
     header = _header_redaction(body)
     if header is not None:
-        if header != body:
+        if header != body and _has_text_beside_cookies(body):
+            body = header
+            pass_through_header = True
+        elif header != body:
             if header.rstrip().lower().endswith(
                 ("bearer", "basic", "token", "digest", "negotiate", "ntlm")
             ):
