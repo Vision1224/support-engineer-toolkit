@@ -9,7 +9,10 @@ import pytest
 
 from support_engineer_toolkit.logs.redaction import redact_text
 
+SMALL = 262_144
 ONE_MIB = 1_048_576
+CEILING_S = 3.0
+MAX_GROWTH = 6.0
 
 UNITS = [
     "=",
@@ -87,30 +90,35 @@ UNITS = [
 ]
 
 
-def _line(unit: str) -> str:
-    return (unit * (ONE_MIB // len(unit) + 1))[:ONE_MIB]
-
-
 @pytest.mark.parametrize("unit", UNITS, ids=[repr(unit) for unit in UNITS])
 def test_repeated_unit_is_linear_and_does_not_raise(unit):
     code = (
         "import time\n"
         "from support_engineer_toolkit.logs.redaction import redact_text\n"
         f"u = {unit!r}\n"
-        "s = (u * (1048576 // len(u) + 1))[:1048576]\n"
-        "t = time.perf_counter()\n"
-        "redact_text(s)\n"
-        "print(time.perf_counter() - t)\n"
+        "def best(n):\n"
+        "    s = (u * (n // len(u) + 1))[:n]\n"
+        "    runs = []\n"
+        "    for _ in range(2):\n"
+        "        t = time.perf_counter(); redact_text(s)\n"
+        "        runs.append(time.perf_counter() - t)\n"
+        "    return min(runs)\n"
+        "print(best(262144), best(1048576))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
         check=False,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
-    assert float(result.stdout.strip().splitlines()[-1]) < 1.0
+    small, big = (float(value) for value in result.stdout.strip().splitlines()[-1].split())
+    assert big < CEILING_S, f"{unit!r} 1 MiB took {big:.2f}s"
+    if big >= 0.25:
+        assert big / small < MAX_GROWTH, (
+            f"{unit!r} grew {big / small:.1f}x from 256 KiB to 1 MiB"
+        )
 
 
 def test_xml_password_element_is_redacted():

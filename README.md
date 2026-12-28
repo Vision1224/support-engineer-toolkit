@@ -226,9 +226,10 @@ Consecutive records from the same source stream share pending multi-line
 secret state, so YAML values and PEM blocks split across records are still
 redacted. The state is reset on a blank or malformed line, a format change,
 and a new source.
-The patterns are linear-time. The test suite exercises 1 MiB adversarial
-lines built from repeated quotes, separators, brackets, key words, commands,
-letters, and base64 with a one-second bound; nested values are scanned
+The patterns are linear-time. The test suite exercises adversarial lines built
+from repeated quotes, separators, brackets, key words, commands, letters, and
+base64. Timing uses the best of two runs at 256 KiB and 1 MiB; it fails at 3 s
+or more, or at 0.25 s or more with 6x or more growth. Nested values are scanned
 iteratively with a fixed nesting limit.
 
 ## Bounded resources
@@ -342,7 +343,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              895 regression tests
+tests/              926 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```

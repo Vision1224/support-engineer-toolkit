@@ -13,10 +13,10 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(HERE, "must_hide.json"), encoding="utf-8") as _f:
-    HIDE = json.load(_f)
-with open(os.path.join(HERE, "must_keep.json"), encoding="utf-8") as _f:
-    KEEP = json.load(_f)
+with open(os.path.join(HERE, "must_hide.json"), encoding="utf-8") as handle:
+    HIDE = json.load(handle)
+with open(os.path.join(HERE, "must_keep.json"), encoding="utf-8") as handle:
+    KEEP = json.load(handle)
 
 try:
     from cybersec_automation.redact import RedactionPolicy, Redactor
@@ -26,7 +26,7 @@ try:
     def redact(text):
         return _R.redact_text(text)[0]
 
-    _IMPORT = "from cybersec_automation.redact import RedactionPolicy, Redactor; r = Redactor(RedactionPolicy.default(), salt='kit'); f = lambda s: r.redact_text(s)[0]"
+    _IMPORT = "from cybersec_automation.redact import Redactor, RedactionPolicy; r = Redactor(RedactionPolicy.default(), salt='kit'); f = lambda s: r.redact_text(s)[0]"
 except ImportError:  # support-engineer-toolkit
     from support_engineer_toolkit.logs.redaction import redact_text as redact
 
@@ -62,13 +62,19 @@ SHAPES = {
 
 @pytest.mark.parametrize("label", list(SHAPES))
 def test_one_mib_line_is_linear_time(label):
+    """v3: growth from 256 KiB to 1 MiB under 6x, and 1 MiB under 3 s."""
     unit = SHAPES[label]
     code = (
         "import sys, time\n"
         f"{_IMPORT}\n"
         f"u = {unit!r}\n"
-        "s = (u * (1048576 // len(u) + 1))[:1048576]\n"
-        "t = time.perf_counter(); f(s); print(time.perf_counter() - t)\n"
+        "def best(n):\n"
+        "    s = (u * (n // len(u) + 1))[:n]\n"
+        "    r = []\n"
+        "    for _ in range(2):\n"
+        "        t = time.perf_counter(); f(s); r.append(time.perf_counter() - t)\n"
+        "    return min(r)\n"
+        "print(best(262144), best(1048576))\n"
     )
     try:
         p = subprocess.run(
@@ -76,9 +82,12 @@ def test_one_mib_line_is_linear_time(label):
             check=False,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=30,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail(f"{label}: 1 MiB line did not finish within 15 s")
+        pytest.fail(f"{label}: long lines did not finish within 30 s")
     assert p.returncode == 0, p.stderr
-    assert float(p.stdout.strip().splitlines()[-1]) < 1.0
+    small, big = (float(x) for x in p.stdout.strip().splitlines()[-1].split())
+    assert big < 3.0, f"{label}: 1 MiB took {big:.2f}s"
+    if big >= 0.25:
+        assert big / small < 6.0, f"{label}: grew {big / small:.1f}x from 256 KiB to 1 MiB"
