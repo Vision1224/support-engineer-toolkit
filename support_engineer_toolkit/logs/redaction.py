@@ -33,8 +33,12 @@ _SENSITIVE_KEYS = frozenset(
         "access_key",
         "secret_key",
         "private_key",
+        "passphrase",
+        "credential",
+        "credentials",
         "authorization",
         "auth",
+        "basic_auth",
         "cookie",
         "set_cookie",
         "session",
@@ -56,6 +60,8 @@ _SENSITIVE_KEYS = frozenset(
 _SENSITIVE_SUFFIXES = (
     "_password",
     "_passwd",
+    "_pass",
+    "_passphrase",
     "_secret",
     "_token",
     "_api_key",
@@ -63,11 +69,14 @@ _SENSITIVE_SUFFIXES = (
     "_access_key",
     "_private_key",
     "_client_secret",
+    "_credential",
+    "_credentials",
 )
 _SENSITIVE_NAME_TOKENS = (
     "password",
     "passwd",
     "pwd",
+    "passphrase",
     "secret",
     "token",
     "apikey",
@@ -75,6 +84,8 @@ _SENSITIVE_NAME_TOKENS = (
     "accountkey",
     "sharedaccesskey",
     "privatekey",
+    "credential",
+    "basicauth",
 )
 _COOKIE_ATTRIBUTES = frozenset(
     {
@@ -259,7 +270,7 @@ _CLOUD_SIGNATURE_RE = re.compile(
 _YAML_KIND_RE = re.compile(r"(?i)^(\s*)kind:\s*(.*?)\s*$")
 _YAML_DATA_RE = re.compile(r"(?i)^(\s*)(data|stringData):\s*(?:#.*)?$")
 _YAML_EMPTY_VALUE_RE = re.compile(
-    r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(?:#.*)?$"
+    r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(?:&[A-Za-z0-9_-]+[ \t]*)?(?:#.*)?$"
 )
 _YAML_MAPPING_LINE_RE = re.compile(
     r"^[ \t]*[A-Za-z_][A-Za-z0-9_-]*[ \t]*:[ \t]+\S"
@@ -269,6 +280,17 @@ _YAML_BLOCK_RE = re.compile(
     r"^(?P<indent>[ \t]*)(?P<dash>-\s+)?"
     r"(?P<key>[A-Za-z_][A-Za-z0-9_-]*)(?P<separator>\s*:\s*)"
     r"(?P<indicator>[|>][0-9+-]*)\s*(?:#.*)?$"
+)
+_YAML_ANCHOR_RE = re.compile(
+    r"^(?P<prefix>[ \t]*(?:-\s+)?(?P<key>[A-Za-z_][A-Za-z0-9_-]*)"
+    r"[ \t]*:[ \t]*)(?P<anchor>&[A-Za-z0-9_-]+)"
+    r"(?:[ \t]+(?P<value>.*?))?[ \t]*$"
+)
+_YAML_ENV_NAME_RE = re.compile(
+    r"^(?P<indent>[ \t]*)(?:-\s+)?name:[ \t]*(?P<name>.*?)[ \t]*$"
+)
+_YAML_ENV_VALUE_RE = re.compile(
+    r"^(?P<indent>[ \t]*)value:[ \t]*(?P<value>.*?)[ \t]*$"
 )
 # URL userinfo, including an empty user and passwords containing ``/`` or
 # ``@``. The host/path is captured so it can be preserved.
@@ -296,7 +318,7 @@ _NEXT_ASSIGNMENT_RE = re.compile(r"[ \t]++[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:]")
 _ENV_ASSIGN_RE = re.compile(
     r"(?i)(?<![?&])\b((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)"
     r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|"
-    r"(?!\[REDACTED:)([^\s'\"&,;]+)([ \t]+[^\r\n]*)?)"
+    r"(?!\[REDACTED:)([^\s'\"]+)([ \t]+[^\r\n]*)?)"
 )
 _SECRET_KV_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_-])\b([A-Za-z_][A-Za-z0-9_-]*+)\b([ \t]*[=:][ \t]*)"
@@ -324,13 +346,19 @@ _QUOTED_JSON_SINGLE_RE = re.compile(
     r"(?P<separator>\s*:\s*)"
     r"(?<!\\)(?P<value_quote>')(?P<value>(?:[^'\\]++|\\.)*+)(?P=value_quote)"
 )
+_NAME_VALUE_JSON_RE = re.compile(
+    r'(?i)(?P<prefix>"name"\s*:\s*"(?P<name>(?:[^"\\]++|\\.)*+)"'
+    r'\s*,\s*"value"\s*:\s*")(?P<value>(?:[^"\\]++|\\.)*+)"'
+)
 # ADO.NET and Azure connection strings use ``;`` as the separator. Keep the
 # rest of the connection string readable.
 _CONNECTION_SECRET_RE = re.compile(
     r"(?i)\b(Password|Pwd|AccountKey|SharedAccessKey)(\s*=\s*)"
     r"([^;&\r\n]*)(?=;|&|\r?\n|$)"
 )
-_QUERY_SECRET_RE = re.compile(r"(?i)([?&]([A-Za-z0-9_-]+)=)([^&\s#]+)")
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&]([A-Za-z0-9_-]+(?:\[[A-Za-z0-9_-]+\])*)=)([^&\s#]+)"
+)
 _EMAIL_RE = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])"
 )
@@ -411,6 +439,89 @@ def _redact_cookie_json_value(item: Any, *, max_depth: int) -> Any:
     return _placeholder("cookie")
 
 
+def _redact_yaml_anchor_values(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    cleaned: list[str] = []
+    for line in lines:
+        body = line.rstrip("\r\n")
+        newline = line[len(body) :]
+        match = _YAML_ANCHOR_RE.match(body)
+        if not match or not is_sensitive_key(match.group("key")):
+            cleaned.append(line)
+            continue
+        value = (match.group("value") or "").strip()
+        if not value or value.startswith(("#", PLACEHOLDER_PREFIX)):
+            cleaned.append(line)
+            continue
+        cleaned.append(
+            f"{match.group('prefix')}{match.group('anchor')} "
+            f"{_placeholder('secret')}{newline}"
+        )
+    return "".join(cleaned)
+
+
+def _redact_yaml_env_values(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    cleaned: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        body = line.rstrip("\r\n")
+        match = _YAML_ENV_NAME_RE.match(body)
+        if not match or not is_sensitive_key(match.group("name").strip().strip("'\"")):
+            cleaned.append(line)
+            index += 1
+            continue
+        name_indent = len(match.group("indent"))
+        scan = index + 1
+        while scan < len(lines):
+            next_body = lines[scan].rstrip("\r\n")
+            if not next_body.strip() or next_body.lstrip().startswith("#"):
+                scan += 1
+                continue
+            break
+        if scan < len(lines):
+            value_match = _YAML_ENV_VALUE_RE.match(lines[scan].rstrip("\r\n"))
+            value_indent = len(value_match.group("indent")) if value_match else -1
+            if value_match and value_indent >= name_indent:
+                value = value_match.group("value")
+                if value and not value.startswith(PLACEHOLDER_PREFIX):
+                    next_body = lines[scan].rstrip("\r\n")
+                    next_newline = lines[scan][len(next_body) :]
+                    cleaned.append(line)
+                    cleaned.extend(lines[index + 1 : scan])
+                    cleaned.append(
+                        f"{value_match.group('indent')}value: "
+                        f"{_placeholder('secret')}{next_newline}"
+                    )
+                    index = scan + 1
+                    continue
+        cleaned.append(line)
+        index += 1
+    return "".join(cleaned)
+
+
+def _redact_name_value_json(match: re.Match[str]) -> str:
+    if not is_sensitive_key(match.group("name")):
+        return match.group(0)
+    return f"{match.group('prefix')}{_placeholder('secret')}\""
+
+
+def _redact_named_value_mapping(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    name: Any = None
+    for key in ("name", "key"):
+        if key in item:
+            name = item[key]
+            break
+    if name is None or "value" not in item:
+        return item
+    if not isinstance(name, str) or not is_sensitive_key(name):
+        return item
+    cleaned = dict(item)
+    cleaned["value"] = _placeholder("secret")
+    return cleaned
+
+
 def _redact_yaml_block_scalars(text: str) -> str:
     lines = text.splitlines(keepends=True)
     cleaned: list[str] = []
@@ -460,7 +571,18 @@ def _redact_yaml_next_line_scalars(text: str) -> str:
             cleaned.append(line)
             index += 1
             continue
-        next_line = lines[index + 1]
+        scan = index + 1
+        while scan < len(lines):
+            next_body = lines[scan].rstrip("\r\n")
+            if not next_body.strip() or next_body.lstrip().startswith("#"):
+                scan += 1
+                continue
+            break
+        if scan >= len(lines):
+            cleaned.append(line)
+            index += 1
+            continue
+        next_line = lines[scan]
         next_body = next_line.rstrip("\r\n")
         next_newline = next_line[len(next_body) :]
         if not next_body.strip():
@@ -482,8 +604,9 @@ def _redact_yaml_next_line_scalars(text: str) -> str:
             index += 1
             continue
         cleaned.append(line)
+        cleaned.extend(lines[index + 1 : scan])
         cleaned.append(f"{leading}{_placeholder('secret')}{next_newline}")
-        index += 2
+        index = scan + 1
     return "".join(cleaned)
 
 
@@ -651,7 +774,9 @@ def _looks_like_secret(value: str) -> bool:
 
 
 def _redact_query(match: re.Match[str]) -> str:
-    key = _normalize_key(match.group(2))
+    raw_key = match.group(2)
+    parts = re.findall(r"[A-Za-z0-9_-]+", raw_key)
+    key = _normalize_key(parts[-1]) if parts else _normalize_key(raw_key)
     if key not in _QUERY_SECRET_KEYS:
         return match.group(0)
     value = match.group(3)
@@ -715,7 +840,9 @@ def redact_text(text: str) -> str:
     if not text:
         return text
     lower = text.lower()
-    result = _redact_yaml_block_scalars(text)
+    result = _redact_yaml_env_values(text)
+    result = _redact_yaml_anchor_values(result)
+    result = _redact_yaml_block_scalars(result)
     result = _redact_yaml_next_line_scalars(result)
     result = _redact_yaml_secret_data(result)
     result = _sub_if(
@@ -904,6 +1031,12 @@ def redact_text(text: str) -> str:
         "x-amz" in lower or "x-goog" in lower,
     )
     result = _sub_if(
+        _NAME_VALUE_JSON_RE,
+        _redact_name_value_json,
+        result,
+        '"name"' in lower and '"value"' in lower,
+    )
+    result = _sub_if(
         _QUOTED_JSON_ESCAPED_DOUBLE_RE,
         _redact_quoted_json_kv,
         result,
@@ -961,6 +1094,7 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
     if isinstance(value, str):
         return redact_text(value)
     if isinstance(value, Mapping):
+        value = _redact_named_value_mapping(value)
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
             text_key = str(key)
@@ -975,7 +1109,15 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
                 cleaned[text_key] = redact_value(item, max_depth=max_depth - 1)
         return cleaned
     if isinstance(value, (list, tuple)):
-        return [redact_value(item, max_depth=max_depth - 1) for item in value]
+        return [
+            redact_value(
+                _redact_named_value_mapping(item)
+                if isinstance(item, Mapping)
+                else item,
+                max_depth=max_depth - 1,
+            )
+            for item in value
+        ]
     if isinstance(value, float):
         if not math.isfinite(value):
             return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
