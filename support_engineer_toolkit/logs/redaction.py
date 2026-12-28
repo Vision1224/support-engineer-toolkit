@@ -953,7 +953,8 @@ def redact_text(text: str) -> str:
             f"{_placeholder('command_password')}{m.group(3)}"
         ),
         result,
-        any(word in lower for word in _COMMAND_WORDS),
+        any(word in lower for word in _COMMAND_WORDS)
+        and ("-p" in lower or "--password" in lower),
     )
     result = _sub_if(
         _CURL_USER_RE,
@@ -962,7 +963,7 @@ def redact_text(text: str) -> str:
             f"{_trailing_quote(m.group(3))}"
         ),
         result,
-        "curl" in lower,
+        "curl" in lower and ("-u" in lower or "--user" in lower),
     )
     result = _sub_if(
         _LONG_PASSWORD_RE,
@@ -985,13 +986,13 @@ def redact_text(text: str) -> str:
             f"{m.group(2)}{m.group(4)}"
         ),
         result,
-        "htpasswd" in lower,
+        "htpasswd" in lower and "-b" in lower,
     )
     result = _sub_if(
         _NET_USE_RE,
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
         result,
-        "net use" in lower,
+        "net use" in lower and "\\\\" in result,
     )
     result = _sub_if(
         _CONVERT_SECURE_RE,
@@ -1000,7 +1001,7 @@ def redact_text(text: str) -> str:
             f"{m.group(2)}{m.group(4)}"
         ),
         result,
-        "convertto-securestring" in lower,
+        "convertto-securestring" in lower and "-asplaintext" in lower,
     )
     result = _sub_if(
         _OPENSSL_PASS_RE,
