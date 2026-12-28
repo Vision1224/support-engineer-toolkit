@@ -58,6 +58,14 @@ def test_invalid_card_number_is_not_redacted():
 
 @pytest.mark.parametrize(
     "text",
+    ("8080 200 8080 8080 8080", "8080 8080 8080 200"),
+)
+def test_irregular_digit_groups_are_not_a_card(text):
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
     [
         "key AKIAIOSFODNN7EXAMPLE",
         f"token {GITHUB_TOKEN}",

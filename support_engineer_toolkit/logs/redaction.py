@@ -1387,22 +1387,45 @@ def _redact_named_value_pairs(text: str) -> str:
 
 
 def _scan_escaped_json(value: str) -> str:
-    """Scan JSON text that is escaped inside another JSON string."""
+    """Scan JSON text that is escaped inside another JSON string.
+
+    Unescaping is capped at four layers. At each layer we scan before removing
+    the next escape layer, so we stop at the first representation the normal
+    scanner understands instead of unescaping past it.
+    """
     if '\\"' not in value:
         return value
-    layers = 0
+    candidates: list[tuple[int, str, str]] = []
     decoded = value
-    while '\\"' in decoded and layers < 4:
+    for layers in range(5):
+        if "{" in decoded or "[" in decoded:
+            cleaned = _scan_key_values(decoded)
+            if cleaned != decoded:
+                prefix = 0
+                while (
+                    prefix < len(decoded)
+                    and prefix < len(cleaned)
+                    and decoded[prefix] == cleaned[prefix]
+                ):
+                    prefix += 1
+                suffix = 0
+                while (
+                    suffix < len(decoded) - prefix
+                    and suffix < len(cleaned) - prefix
+                    and decoded[-1 - suffix] == cleaned[-1 - suffix]
+                ):
+                    suffix += 1
+                old = decoded[prefix : len(decoded) - suffix if suffix else None]
+                new = cleaned[prefix : len(cleaned) - suffix if suffix else None]
+                if old and old in value:
+                    candidates.append((len(old), old, new))
+        if '\\"' not in decoded or layers >= 4:
+            break
         decoded = decoded.replace('\\"', '"')
-        layers += 1
-    if not decoded or "{" not in decoded and "[" not in decoded:
+    if not candidates:
         return value
-    cleaned = _scan_key_values(decoded)
-    if cleaned == decoded:
-        return value
-    for _ in range(layers):
-        cleaned = cleaned.replace('"', '\\"')
-    return cleaned
+    _length, old, new = min(candidates, key=lambda item: item[0])
+    return value.replace(old, new, 1)
 
 
 def _scan_key_values(body: str, depth: int = 0) -> str:
@@ -1659,7 +1682,17 @@ def _redact_simple_pii(body: str) -> str:
             if body[end].isdigit():
                 digits += body[end]
             end += 1
-        if 13 <= len(digits) <= 19 and _luhn(digits):
+        groups = body[index:end].replace("-", " ").split()
+        group_lengths = tuple(len(group) for group in groups)
+        if (
+            13 <= len(digits) <= 19
+            and _luhn(digits)
+            and (
+                len(groups) == 1
+                or group_lengths
+                in {(4, 4, 4, 4), (4, 6, 5), (4, 4, 5), (4, 6, 4), (4, 4, 4, 4, 3)}
+            )
+        ):
             body = f"{body[:index]}{_placeholder('payment_card')}{body[end:]}"
             index += len(_placeholder("payment_card"))
             continue

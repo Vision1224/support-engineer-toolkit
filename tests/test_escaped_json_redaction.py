@@ -22,6 +22,11 @@ _CASES = (
         r'{"pass\u0077ord":"FakeJ6"}',
         "FakeJ6",
     ),
+    (
+        "double-escaped-raw",
+        '{"ts":"2024-01-01T00:00:00Z","msg":"body=\\"{\\\\\\\"password\\\\\\":\\\\\\"FakeJ8\\\\\\"}\\""}',
+        "FakeJ8",
+    ),
 )
 
 
