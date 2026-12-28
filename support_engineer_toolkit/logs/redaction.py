@@ -703,7 +703,7 @@ def _redact_secret_kv(match: re.Match[str]) -> str:
     value = (match.group(4) or match.group(5) or "").strip()
     if value.lower() in _STATUS_VALUES:
         return match.group(0)
-    if normalized in _SMALL_NUMBER_KEYS and _looks_like_small_number(value):
+    if normalized in _SMALL_NUMBER_KEYS and _leading_small_number(value):
         return match.group(0)
     unquoted = match.group(5)
     if unquoted:
@@ -759,8 +759,21 @@ def _redact_connection_secret(match: re.Match[str]) -> str:
     return f"{match.group(1)}{match.group(2)}{_placeholder('secret')}"
 
 
+_SMALL_NUMBER_RE = re.compile(
+    r"(?i)\d{1,5}(?:\.\d+)?(?:ms|s|sec|secs|seconds|m|min|mins|h|hours|b|kb|mb|gb|tb|%)?"
+)
+
+
 def _looks_like_small_number(value: str) -> bool:
-    return value.isdigit() and len(value) <= 5 and int(value) <= 65535
+    value = value.strip()
+    if not _SMALL_NUMBER_RE.fullmatch(value):
+        return False
+    digits = re.match(r"\d+", value)
+    return bool(digits) and int(digits.group(0)) <= 65535
+
+
+def _leading_small_number(value: str) -> bool:
+    return _looks_like_small_number(re.split(r"[&;,#]", value, maxsplit=1)[0])
 
 
 def _redact_env_assignment(match: re.Match[str]) -> str:
@@ -771,7 +784,7 @@ def _redact_env_assignment(match: re.Match[str]) -> str:
     raw_value = (quoted_value or value or "").strip()
     if raw_value.lower() in _STATUS_VALUES:
         return match.group(0)
-    if _normalize_key(name.group(1)) in _SMALL_NUMBER_KEYS and _looks_like_small_number(
+    if _normalize_key(name.group(1)) in _SMALL_NUMBER_KEYS and _leading_small_number(
         raw_value
     ):
         return match.group(0)
@@ -797,8 +810,13 @@ def _looks_like_secret(value: str) -> bool:
 def _redact_query(match: re.Match[str]) -> str:
     raw_key = match.group(2)
     parts = re.findall(r"[A-Za-z0-9_-]+", raw_key)
-    key = _normalize_key(parts[-1]) if parts else _normalize_key(raw_key)
-    if key not in _QUERY_SECRET_KEYS:
+    key = ""
+    for part in reversed(parts):
+        candidate = _normalize_key(part)
+        if candidate in _QUERY_SECRET_KEYS:
+            key = candidate
+            break
+    if not key:
         return match.group(0)
     value = match.group(3)
     if key == "code":

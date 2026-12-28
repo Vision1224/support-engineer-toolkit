@@ -46,6 +46,11 @@ from support_engineer_toolkit.logs.redaction import redact_text, redact_value
             "user[password]=",
         ),
         (
+            "GET /reset?user[profile][password]=Zq7NestedBracketValue HTTP/1.1",
+            "Zq7NestedBracketValue",
+            "user[profile][password]=",
+        ),
+        (
             "password: &ref Zq7AnchorValue",
             "Zq7AnchorValue",
             "&ref",
