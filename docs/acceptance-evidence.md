@@ -383,3 +383,61 @@ set.demo/v1 manifest with a stable SHA-256
 ```
 
 No runtime dependencies were added and `requires-python` is unchanged.
+
+## 14. Fourth post-review corrections (branch `openhands/log-ingest-fixes`)
+
+A fourth independent set of synthetic credential forms found further gaps in
+`redaction.redact_text`. This section records the corrections delivered on the
+same branch.
+
+Defects fixed:
+
+1. JSON text embedded in a message string, including `{"user":"a",
+   "password":"..."}`, `{"db_password": "..."}`, `{"clientSecret": "..."}`,
+   `private_key_id`, and escaped-quote JSON.
+2. YAML `secretKey: ...` and `password: |` / `password: >` block scalars,
+   including block scalars under `kind: Secret` `data`/`stringData`.
+3. `Authorization: Token ...` and standalone `Basic ...` values that decode to
+   `user:password`, such as `curl -H 'Basic ...'`.
+4. Azure `AccountKey=...` connection-string values and ADO.NET
+   `Password=...` values containing spaces up to the next semicolon.
+5. A 40-character AWS secret after the word `secret` with no `=` sign.
+6. Truncated private-key headers with no END line, and PGP
+   `PRIVATE KEY BLOCK` values.
+7. Key detection now covers camelCase forms such as `secretKey`,
+   `dbPassword`, `clientSecret`, `accessKey`, `accountKey`, and
+   `private_key_id`, while `_file`, `_count`, `_type`, and `_name` suffixes
+   stay readable.
+8. Short non-numeric `?code=` reset codes are redacted while `?code=200`
+   stays readable.
+9. New regression coverage for escaped JSON, short Basic credentials, reset
+   codes, and idempotence of every new form.
+
+Out of scope and documented in the README: homoglyph or fullwidth key names,
+zero-width characters inside key names, base64-encoded config text, and a key
+name split across multiple fields.
+
+New regression file `tests/test_redaction_json_yaml_and_auth.py` builds
+synthetic inputs and asserts the fake secrets appear in no output.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
+14 failed, 3 passed   # initial red run, 17 cases
+
+$ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
+31 passed             # final, including escaped JSON, short Basic, reset code, and idempotence
+
+$ python3 -m pytest
+364 passed
+
+$ scripts/verify.sh
+364 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+
+$ scripts/demo.sh
+set.demo/v1 manifest with a stable SHA-256
+```
+
+No runtime dependencies were added and `requires-python` is unchanged.

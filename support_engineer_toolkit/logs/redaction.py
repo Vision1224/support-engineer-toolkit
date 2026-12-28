@@ -7,6 +7,8 @@ stream through the tool cannot corrupt placeholders or leak the original value.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import math
 import re
 from collections.abc import Mapping
@@ -69,6 +71,9 @@ _SENSITIVE_NAME_TOKENS = (
     "secret",
     "token",
     "apikey",
+    "accesskey",
+    "accountkey",
+    "sharedaccesskey",
     "privatekey",
 )
 _COOKIE_ATTRIBUTES = frozenset(
@@ -135,14 +140,17 @@ _NON_SECRET_KEY_SUFFIXES = tuple(
         "timeout",
         "type",
         "name",
+        "file",
     )
 )
 
 _PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-    re.DOTALL,
+    r"-----BEGIN (?:PGP )?[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+    r"(?:-----END (?:PGP )?[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
+    re.DOTALL | re.IGNORECASE,
 )
 _AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+_AWS_SECRET_RE = re.compile(r"(?i)\b(secret)\s+([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])")
 _GITHUB_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")
 _SLACK_TOKEN_RE = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 _GOOGLE_API_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")
@@ -156,8 +164,15 @@ _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+([A-Za-z0-9._~+/=-]{8,})")
 # ``Authorization: Basic <base64>`` and its proxies. Bearer is handled above so
 # it keeps its dedicated placeholder.
 _AUTH_SCHEME_RE = re.compile(
-    r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)(basic|digest|negotiate|ntlm)\s+([^\s,;]+)"
+    r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)(basic|digest|negotiate|ntlm|token)\s+([^\s,;]+)"
 )
+# Standalone ``Basic <base64>``, such as ``curl -H 'Basic ...'``. The token
+# must decode to ``user:password`` so ordinary prose like ``basic
+# authentication`` is not touched.
+_BASIC_CREDENTIAL_RE = re.compile(
+    r"(?i)\b(basic)\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])"
+)
+_AUTH_VALUE_SCHEME_RE = re.compile(r"(?i)^(?:basic|digest|negotiate|ntlm|token|bearer)\b")
 # ``mysql -p...``, ``sshpass -p...``, and login-tool ``-p``/``--password``
 # flags. Scoped to these commands so that a bare ``-p 8080`` (for example
 # ``python -m http.server -p 8080``) stays readable.
@@ -217,6 +232,11 @@ _CLOUD_SIGNATURE_RE = re.compile(
 _YAML_KIND_RE = re.compile(r"(?i)^(\s*)kind:\s*(.*?)\s*$")
 _YAML_DATA_RE = re.compile(r"(?i)^(\s*)(data|stringData):\s*(?:#.*)?$")
 _YAML_ENTRY_RE = re.compile(r"^(\s*)([^:\s][^:]*)(:\s*)(.*?)(\s*)$")
+_YAML_BLOCK_RE = re.compile(
+    r"^(?P<indent>[ \t]*)(?P<dash>-\s+)?"
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_-]*)(?P<separator>\s*:\s*)"
+    r"(?P<indicator>[|>][0-9+-]*)\s*(?:#.*)?$"
+)
 # URL userinfo, including an empty user and passwords containing ``/`` or
 # ``@``. The host/path is captured so it can be preserved.
 _URL_USERINFO_RE = re.compile(
@@ -228,18 +248,37 @@ _URL_USERINFO_RE = re.compile(
 # name is touched; the match stops at the end of the line.
 _COOKIE_HEADER_RE = re.compile(r"(?i)(?<![\w-])(set-cookie|cookie)(\s*:\s*)([^\r\n]*)")
 _COOKIE_PAIR_RE = re.compile(r"^(\s*)([^=;\s]+)(\s*=\s*)(.*?)(\s*)$", re.DOTALL)
+_ENV_COMMAND_WORDS = (
+    "az|aws|bash|curl|docker|gcloud|helm|kubectl|mariadb|mongo|mongosh|"
+    "mysql|mysqldump|node|npm|podman|psql|python|python3|redis-cli|rsync|"
+    "scp|sh|sqlcmd|ssh|sudo|wget"
+)
 # ``export DB_PASSWORD=value`` / ``GITHUB_TOKEN=value``. Query-string forms are
-# left to ``_QUERY_SECRET_RE``.
+# left to ``_QUERY_SECRET_RE``. A value followed by a known command keeps the
+# command readable; otherwise an unquoted value with spaces is redacted as a
+# whole.
+_ENV_COMMAND_RE = re.compile(rf"(?i)\s+(?:{_ENV_COMMAND_WORDS})\b")
 _ENV_ASSIGN_RE = re.compile(
     r"(?i)(?<![?&])\b((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)"
-    r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|(?!\[REDACTED:)([^\s'\"&,;]+))"
+    r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|"
+    r"(?!\[REDACTED:)([^\s'\"&,;]+)([ \t]+[^\r\n]*)?)"
 )
 _SECRET_KV_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_] )\b(password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|"
-    r"client[_-]?secret|private[_-]?key)\b(\s*[=:]\s*)"
+    r"(?i)(?<![A-Za-z0-9_] )\b([A-Za-z_][A-Za-z0-9_-]*)\b(\s*[=:]\s*)"
     r"(?:([\"'])(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))(.*?)\3|"
     r"(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))"
     r"([^ \t\r\n&'\"][^\r\n&]*))"
+)
+_QUOTED_JSON_KV_RE = re.compile(
+    r"(?P<key_quote>\\?[\"'])(?P<key>[^\"'\\]+)(?P=key_quote)"
+    r"(?P<separator>\s*:\s*)"
+    r"(?P<value_quote>\\?[\"'])(?P<value>.*?)(?P=value_quote)"
+)
+# ADO.NET and Azure connection strings use ``;`` as the separator. Keep the
+# rest of the connection string readable.
+_CONNECTION_SECRET_RE = re.compile(
+    r"(?i)\b(Password|Pwd|AccountKey|SharedAccessKey)(\s*=\s*)"
+    r"([^;&\r\n]*)(?=;|&|\r?\n|$)"
 )
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&]([A-Za-z0-9_-]+)=)([^&\s#]+)")
 _EMAIL_RE = re.compile(
@@ -322,14 +361,56 @@ def _redact_cookie_json_value(item: Any, *, max_depth: int) -> Any:
     return _placeholder("cookie")
 
 
+def _redact_yaml_block_scalars(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    cleaned: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        body = line.rstrip("\r\n")
+        newline = line[len(body) :]
+        match = _YAML_BLOCK_RE.match(body)
+        if not match or not is_sensitive_key(match.group("key")):
+            cleaned.append(line)
+            index += 1
+            continue
+        indent = len(match.group("indent"))
+        dash = match.group("dash") or ""
+        cleaned.append(
+            f"{match.group('indent')}{dash}{match.group('key')}: "
+            f"{_placeholder('secret')}{newline}"
+        )
+        index += 1
+        while index < len(lines):
+            body = lines[index].rstrip("\r\n")
+            if not body.strip():
+                index += 1
+                continue
+            content_indent = len(body) - len(body.lstrip(" "))
+            if content_indent > indent:
+                index += 1
+                continue
+            break
+    return "".join(cleaned)
+
+
 def _redact_yaml_secret_data(text: str) -> str:
     lines = text.splitlines(keepends=True)
     in_secret = False
     data_indent: int | None = None
+    skip_block_indent: int | None = None
     cleaned: list[str] = []
     for line in lines:
         body = line.rstrip("\r\n")
         newline = line[len(body) :]
+        if skip_block_indent is not None:
+            if not body.strip():
+                cleaned.append(line)
+                continue
+            indent = len(body) - len(body.lstrip(" "))
+            if indent > skip_block_indent:
+                continue
+            skip_block_indent = None
         kind = _YAML_KIND_RE.match(body)
         if kind:
             value = kind.group(2).split("#", 1)[0].strip().strip("'\"")
@@ -356,6 +437,13 @@ def _redact_yaml_secret_data(text: str) -> str:
                     entry = _YAML_ENTRY_RE.match(body)
                     if entry:
                         lead, key, separator, value, trail = entry.groups()
+                        if value and value[0] in "|>":
+                            cleaned.append(
+                                f"{lead}{key}{separator}{_placeholder('secret')}"
+                                f"{newline}"
+                            )
+                            skip_block_indent = len(lead)
+                            continue
                         if value and not value.startswith("[REDACTED:"):
                             cleaned.append(
                                 f"{lead}{key}{separator}{_placeholder('secret')}"
@@ -373,14 +461,72 @@ def _redact_remote_user(value: str) -> str:
     return redact_text(value)
 
 
+def _looks_like_basic_credential(token: str) -> bool:
+    try:
+        decoded = base64.b64decode(token + "=" * (-len(token) % 4), validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    return b":" in decoded
+
+
+def _redact_basic_credential(match: re.Match[str]) -> str:
+    if not _looks_like_basic_credential(match.group(2)):
+        return match.group(0)
+    return f"{match.group(1)} {_placeholder('authorization')}"
+
+
+def _redact_secret_kv(match: re.Match[str]) -> str:
+    key = match.group(1)
+    normalized = _normalize_key(key)
+    if normalized in {"cookie", "set_cookie"}:
+        return match.group(0)
+    if normalized in {"authorization", "proxy_authorization"}:
+        value = (match.group(4) or match.group(5) or "").lstrip()
+        if value.startswith(PLACEHOLDER_PREFIX) or _AUTH_VALUE_SCHEME_RE.match(value):
+            return match.group(0)
+    if not is_sensitive_key(key):
+        return match.group(0)
+    quote = match.group(3) or ""
+    return f"{key}{match.group(2)}{quote}{_placeholder('secret')}{quote}"
+
+
+def _redact_quoted_json_kv(match: re.Match[str]) -> str:
+    key = match.group("key")
+    normalized = _normalize_key(key)
+    value = match.group("value")
+    if normalized in {"cookie", "set_cookie"}:
+        replacement = _redact_cookie_value(value)
+    elif normalized == "remote_user":
+        replacement = _redact_remote_user(value)
+    elif is_sensitive_key(key):
+        if value.startswith(PLACEHOLDER_PREFIX):
+            return match.group(0)
+        replacement = _placeholder("secret")
+    else:
+        return match.group(0)
+    return (
+        f"{match.group('key_quote')}{key}{match.group('key_quote')}"
+        f"{match.group('separator')}"
+        f"{match.group('value_quote')}{replacement}{match.group('value_quote')}"
+    )
+
+
+def _redact_connection_secret(match: re.Match[str]) -> str:
+    if match.group(3).lstrip().startswith(PLACEHOLDER_PREFIX):
+        return match.group(0)
+    return f"{match.group(1)}{match.group(2)}{_placeholder('secret')}"
+
+
 def _redact_env_assignment(match: re.Match[str]) -> str:
-    prefix, quote, _, _ = match.groups()
+    prefix, quote, _, _, rest = match.groups()
     name = re.match(r"(?i)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)", prefix)
     if not name or not is_sensitive_key(name.group(1)):
         return match.group(0)
     if quote:
         return f"{prefix}{quote}{_placeholder('secret')}{quote}"
-    return f"{prefix}{_placeholder('secret')}"
+    if rest and not _ENV_COMMAND_RE.match(rest):
+        return f"{prefix}{_placeholder('secret')}"
+    return f"{prefix}{_placeholder('secret')}{rest or ''}"
 
 
 def _looks_like_secret(value: str) -> bool:
@@ -394,7 +540,10 @@ def _redact_query(match: re.Match[str]) -> str:
     if key not in _QUERY_SECRET_KEYS:
         return match.group(0)
     value = match.group(3)
-    if key in _AMBIGUOUS_QUERY_KEYS and not _looks_like_secret(value):
+    if key == "code":
+        if value.isdigit() and len(value) <= 3:
+            return match.group(0)
+    elif key in _AMBIGUOUS_QUERY_KEYS and not _looks_like_secret(value):
         return match.group(0)
     return f"{match.group(1)}{_placeholder('query_secret')}"
 
@@ -438,9 +587,13 @@ def redact_text(text: str) -> str:
     """Redact credentials and personal data from one string."""
     if not text:
         return text
-    result = _redact_yaml_secret_data(text)
+    result = _redact_yaml_block_scalars(text)
+    result = _redact_yaml_secret_data(result)
     result = _PRIVATE_KEY_RE.sub(_placeholder("private_key"), result)
     result = _AWS_ACCESS_KEY_RE.sub(_placeholder("aws_access_key_id"), result)
+    result = _AWS_SECRET_RE.sub(
+        lambda m: f"{m.group(1)} {_placeholder('aws_secret_access_key')}", result
+    )
     result = _GITHUB_TOKEN_RE.sub(_placeholder("github_token"), result)
     result = _SLACK_TOKEN_RE.sub(_placeholder("slack_token"), result)
     result = _GOOGLE_API_KEY_RE.sub(_placeholder("google_api_key"), result)
@@ -458,6 +611,7 @@ def redact_text(text: str) -> str:
         ),
         result,
     )
+    result = _BASIC_CREDENTIAL_RE.sub(_redact_basic_credential, result)
     result = _COOKIE_HEADER_RE.sub(_redact_cookie_header, result)
     result = _COMMAND_PASSWORD_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
@@ -515,6 +669,7 @@ def redact_text(text: str) -> str:
     result = _URL_USERINFO_RE.sub(
         lambda m: f"{m.group(1)}{_placeholder('credentials')}@{m.group(4)}", result
     )
+    result = _CONNECTION_SECRET_RE.sub(_redact_connection_secret, result)
     result = _ENV_ASSIGN_RE.sub(_redact_env_assignment, result)
     result = _ENCODED_KV_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('query_secret')}", result
@@ -526,13 +681,8 @@ def redact_text(text: str) -> str:
         ),
         result,
     )
-    result = _SECRET_KV_RE.sub(
-        lambda m: (
-            f"{m.group(1)}{m.group(2)}{m.group(3) or ''}"
-            f"{_placeholder('secret')}{m.group(3) or ''}"
-        ),
-        result,
-    )
+    result = _QUOTED_JSON_KV_RE.sub(_redact_quoted_json_kv, result)
+    result = _SECRET_KV_RE.sub(_redact_secret_kv, result)
     result = _QUERY_SECRET_RE.sub(_redact_query, result)
     result = _EMAIL_RE.sub(_placeholder("email"), result)
     result = _SSN_RE.sub(_placeholder("ssn"), result)

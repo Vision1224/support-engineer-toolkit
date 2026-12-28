@@ -171,16 +171,17 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 
 | Placeholder | Forms replaced |
 | --- | --- |
-| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields |
-| `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM` |
+| `[REDACTED:secret]` | `password=...`, `pass=...`, `token=...`, `--password=...`, `export DB_PASSWORD=...`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=...`, `kubectl --from-literal=KEY=...`, `kind: Secret` `data`/`stringData` values, nested `api_key`/`secret` fields, JSON text such as `{"db_password": "..."}` and `{"private_key_id": "..."}`, YAML `secretKey: ...` and `password: \|`/`>` block scalars, Azure `AccountKey=...`, and ADO.NET `Password=...` values |
+| `[REDACTED:authorization]` | `Authorization: Basic ...`, `Proxy-Authorization: Digest ...`, `Negotiate`, `NTLM`, `Authorization: Token ...`, and standalone `Basic ...` values that decode to `user:password` (for example `curl -H 'Basic ...'`) |
 | `[REDACTED:bearer_token]` | `Bearer ...` |
 | `[REDACTED:command_password]` | `mysql -p...`, `sshpass -p...`, `docker`/`podman`/`helm registry login`, `az login`, `psexec`, `htpasswd -b`, `net use`, `ConvertTo-SecureString ... -AsPlainText`, `openssl -passout/-passin pass:...`, `echo ... \| docker login --password-stdin`, `--password value`, `curl -u user:...`, `curl --user=user:...`, access-log `remote_user` values of the form `user:password` |
 | `[REDACTED:cookie]` | values in `Cookie:` and `Set-Cookie:` headers; names and attributes such as `Path`, `Domain`, `Expires`, `Max-Age`, `HttpOnly`, `Secure`, `SameSite` are kept |
-| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` and `key` only when the value looks secret-like, so `?code=200` and `?key=value` stay readable |
+| `[REDACTED:query_secret]` | `?token=`, `?password=`, `?pass=`, `?secret=`, `?api_key=`, `?code=`, `?key=`, `?sig=`, `?signature=`, `?session=`, `?sid=`, `?auth=`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `X-Goog-Signature`, `X-Goog-Credential`, percent-encoded `password%3D...`; `code` values are redacted unless they are short numeric status codes such as `?code=200`, and `key` only when the value looks secret-like, so `?key=value` stays readable |
 | `[REDACTED:stripe_key]` | `sk_live_...`, `sk_test_...` |
 | `[REDACTED:openai_key]` | `sk-proj-...`, `sk-...` |
 | `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...` and `.../workflows/...` |
 | `[REDACTED:aws_access_key_id]` | `AKIA...`, `ASIA...` |
+| `[REDACTED:aws_secret_access_key]` | a 40-character AWS secret after the word `secret` with no `=` sign |
 | `[REDACTED:github_token]` | `ghp_...`, `github_pat_...` |
 | `[REDACTED:slack_token]` | `xoxb-...` |
 | `[REDACTED:google_api_key]` | `AIza...` |
@@ -189,14 +190,16 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 | `[REDACTED:email]` | email addresses |
 | `[REDACTED:ssn]` | `123-45-6789` |
 | `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers |
-| `[REDACTED:private_key]` | PEM private-key blocks |
+| `[REDACTED:private_key]` | PEM private-key blocks, including a truncated header with no END line and PGP `PRIVATE KEY BLOCK` |
 
 Field names that contain `password`, `passwd`, `pwd`, `secret`, `token`,
-`apikey`, or `private_key` in any case style (`secretKey`, `dbPassword`,
-`client_secret`, `APIKEY`), or that are exactly `pass`, are replaced wholesale,
-including in nested JSON and RFC 5424 structured data. Descriptor suffixes such
-as `_count`, `_type`, and `_name` are excluded, so `token_count` stays
-readable. `Cookie` and
+`apikey`, `accessKey`, `accountKey`, `private_key`, or `private_key_id` in any
+case style (`secretKey`, `dbPassword`, `clientSecret`, `client_secret`,
+`APIKEY`), or that are exactly `pass`, are replaced wholesale, including in
+nested JSON and RFC 5424 structured data. The same key detection applies to
+JSON text embedded in a message string. Descriptor suffixes such as `_count`,
+`_type`, `_name`, and `_file` are excluded, so `token_count` and
+`--password-file` stay readable. `Cookie` and
 `Set-Cookie` field values are parsed like their header forms so cookie names
 and attributes survive. Generic field names such as `code` and `key` are not
 treated as secret by name because they are often ordinary identifiers. A
@@ -296,13 +299,10 @@ EES evidence.
 - Multiline stack traces are treated as separate lines.
 - There is no tailing, rotation handling, or remote collection.
 - Redaction is pattern-based and best-effort; it is not a substitute for
-  keeping secrets out of logs at the source. A space-separated `mysql -p value`
-  password (MySQL itself expects `-pvalue`) and an `Authorization:` value with
-  no scheme word (for example `Authorization: <base64>`) are not recognised.
-  Cookie attributes outside the standard set are redacted as cookie values. A
-  URL that already carries userinfo and also has an unencoded `@` in its path
-  is ambiguous; the redactor removes the credential but may keep only the
-  final path segment.
+  keeping secrets out of logs at the source. Cookie attributes outside the
+  standard set are redacted as cookie values. A URL that already carries
+  userinfo and also has an unencoded `@` in its path is ambiguous; the
+  redactor removes the credential but may keep only the final path segment.
 - Out of scope for this pattern-based redactor: homoglyph and fullwidth key
   names, zero-width characters inside key names, base64-encoded config text,
   and a key name split across multiple fields. These need source-side
@@ -323,7 +323,7 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              333 regression tests
+tests/              364 regression tests
 fixtures/           documented synthetic inputs
 docs/               interoperability contract and acceptance evidence
 ```
