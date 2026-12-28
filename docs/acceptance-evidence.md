@@ -427,13 +427,13 @@ $ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
 14 failed, 3 passed   # initial red run, 17 cases
 
 $ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
-31 passed             # final, including escaped JSON, short Basic, reset code, and idempotence
+32 passed             # final, including escaped JSON, short Basic, reset code, and idempotence
 
 $ python3 -m pytest
-364 passed
+365 passed
 
 $ scripts/verify.sh
-364 passed
+365 passed
 demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
 
 $ scripts/demo.sh

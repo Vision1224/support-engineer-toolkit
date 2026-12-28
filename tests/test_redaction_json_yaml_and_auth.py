@@ -52,6 +52,14 @@ def test_escaped_json_text_is_redacted():
     assert '\\"user\\":\\"a\\"' in cleaned
 
 
+def test_json_text_with_escaped_quote_is_fully_redacted():
+    text = '{"password":"Zq7Before\\"Zq7After"}'
+    cleaned = redact_text(text)
+    assert "Zq7Before" not in cleaned
+    assert "Zq7After" not in cleaned
+    assert cleaned == '{"password":"[REDACTED:secret]"}'
+
+
 def test_json_false_positives_stay_readable():
     text = '{"user":"a","code":200,"key":"value","token_count":3,"password":false}'
     assert redact_text(text) == text

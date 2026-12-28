@@ -269,10 +269,25 @@ _SECRET_KV_RE = re.compile(
     r"(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))"
     r"([^ \t\r\n&'\"][^\r\n&]*))"
 )
-_QUOTED_JSON_KV_RE = re.compile(
-    r"(?P<key_quote>\\?[\"'])(?P<key>[^\"'\\]+)(?P=key_quote)"
+_QUOTED_JSON_ESCAPED_DOUBLE_RE = re.compile(
+    r'(?P<key_quote>\\")(?P<key>[^"\\]+)(?P=key_quote)'
+    r'(?P<separator>\s*:\s*)'
+    r'(?P<value_quote>\\")(?P<value>.*?)(?P=value_quote)'
+)
+_QUOTED_JSON_ESCAPED_SINGLE_RE = re.compile(
+    r"(?P<key_quote>\\')(?P<key>[^'\\]+)(?P=key_quote)"
     r"(?P<separator>\s*:\s*)"
-    r"(?P<value_quote>\\?[\"'])(?P<value>.*?)(?P=value_quote)"
+    r"(?P<value_quote>\\')(?P<value>.*?)(?P=value_quote)"
+)
+_QUOTED_JSON_DOUBLE_RE = re.compile(
+    r'(?P<key_quote>\\?")(?P<key>(?:[^"\\]|\\.)+?)(?P=key_quote)'
+    r'(?P<separator>\s*:\s*)'
+    r'(?P<value_quote>\\?")(?P<value>(?:[^"\\]|\\.)*)(?P=value_quote)'
+)
+_QUOTED_JSON_SINGLE_RE = re.compile(
+    r"(?P<key_quote>\\?')(?P<key>(?:[^'\\]|\\.)+?)(?P=key_quote)"
+    r"(?P<separator>\s*:\s*)"
+    r"(?P<value_quote>\\?')(?P<value>(?:[^'\\]|\\.)*)(?P=value_quote)"
 )
 # ADO.NET and Azure connection strings use ``;`` as the separator. Keep the
 # rest of the connection string readable.
@@ -681,7 +696,10 @@ def redact_text(text: str) -> str:
         ),
         result,
     )
-    result = _QUOTED_JSON_KV_RE.sub(_redact_quoted_json_kv, result)
+    result = _QUOTED_JSON_ESCAPED_DOUBLE_RE.sub(_redact_quoted_json_kv, result)
+    result = _QUOTED_JSON_ESCAPED_SINGLE_RE.sub(_redact_quoted_json_kv, result)
+    result = _QUOTED_JSON_DOUBLE_RE.sub(_redact_quoted_json_kv, result)
+    result = _QUOTED_JSON_SINGLE_RE.sub(_redact_quoted_json_kv, result)
     result = _SECRET_KV_RE.sub(_redact_secret_kv, result)
     result = _QUERY_SECRET_RE.sub(_redact_query, result)
     result = _EMAIL_RE.sub(_placeholder("email"), result)
