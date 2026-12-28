@@ -314,6 +314,15 @@ def _decode_key(key: str) -> str:
                 out.append(chr(int(pair, 16)))
                 index += 3
                 continue
+        if (
+            key[index] == "\\"
+            and index + 5 < len(key)
+            and key[index + 1] == "u"
+            and all(char in _HEX for char in key[index + 2 : index + 6])
+        ):
+            out.append(chr(int(key[index + 2 : index + 6], 16)))
+            index += 6
+            continue
         out.append(key[index])
         index += 1
     return _normalize_key("".join(out))
@@ -1377,6 +1386,25 @@ def _redact_named_value_pairs(text: str) -> str:
 
 
 
+def _scan_escaped_json(value: str) -> str:
+    """Scan JSON text that is escaped inside another JSON string."""
+    if '\\"' not in value:
+        return value
+    layers = 0
+    decoded = value
+    while '\\"' in decoded and layers < 4:
+        decoded = decoded.replace('\\"', '"')
+        layers += 1
+    if not decoded or "{" not in decoded and "[" not in decoded:
+        return value
+    cleaned = _scan_key_values(decoded)
+    if cleaned == decoded:
+        return value
+    for _ in range(layers):
+        cleaned = cleaned.replace('"', '\\"')
+    return cleaned
+
+
 def _scan_key_values(body: str, depth: int = 0) -> str:
     if (
         "=" not in body
@@ -1505,6 +1533,14 @@ def _scan_key_values(body: str, depth: int = 0) -> str:
                     current, value_start, key, separator,
                     _value_context(current, start, separator),
                 )
+                escaped = _scan_escaped_json(value)
+                if escaped != value:
+                    out.append(current[start : value_start + 1])
+                    out.append(escaped)
+                    if value_end - 1 >= value_start and current[value_end - 1] == quote:
+                        out.append(quote)
+                    stack[-1] = (current, value_end, end, frame_depth, closing)
+                    continue
                 out.append(current[start : value_start + 1])
                 header = _header_redaction(value)
                 if header is not None:

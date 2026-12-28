@@ -198,7 +198,8 @@ case style (`secretKey`, `dbPassword`, `clientSecret`, `client_secret`,
 `APIKEY`), or that are exactly `pass`, are replaced wholesale, including in
 nested JSON and RFC 5424 structured data, and plain nested YAML, including
 YAML values on the next indented line. The same key detection applies to JSON
-text embedded in a message string. Unquoted values
+text embedded in a message string, including JSON escaped inside another JSON
+string and keys written with `\uXXXX` escapes. Unquoted values
 stop at the next `key=` assignment, `&`, or `;`, so `session=closed key=disk1`
 keeps both fields. Status words such as `closed`, `expired`, and `none` stay
 readable. Descriptor suffixes such as `_count`,
