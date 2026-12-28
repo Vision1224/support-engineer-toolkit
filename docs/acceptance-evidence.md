@@ -441,3 +441,36 @@ set.demo/v1 manifest with a stable SHA-256
 ```
 
 No runtime dependencies were added and `requires-python` is unchanged.
+
+## 15. Final regression corrections (branch `openhands/log-ingest-fixes`)
+
+The independent 87-form set found three remaining issues after section 14.
+This section records the final corrections on the same branch.
+
+Defects fixed:
+
+1. Plain nested YAML leaked again because the key/value rule could cross a
+   newline and consume `password: VALUE` as the value of a non-sensitive
+   parent key. Key/value separators now stay on one line.
+2. A 40-or-more-character AWS-style secret after the word `secret` with no `=`
+   is redacted. The example token was 41 characters, so the rule now accepts
+   40 or more characters instead of exactly 40.
+3. `session=closed key=disk1` no longer becomes `session=[REDACTED:secret]`.
+   Unquoted values stop at the next `key=` assignment, `&`, or `;`, and status
+   words such as `closed`, `expired`, and `none` stay readable.
+
+Evidence commands:
+
+```text
+$ python3 -m pytest tests/test_redaction_json_yaml_and_auth.py
+6 failed, 32 passed   # initial red run of the three fixes
+
+$ python3 -m pytest
+371 passed
+
+$ scripts/verify.sh
+371 passed
+demo manifest: deterministic=true, redaction_verified=true, formats_verified=true
+```
+
+No runtime dependencies were added and `requires-python` is unchanged.

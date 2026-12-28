@@ -124,6 +124,30 @@ _QUERY_SECRET_KEYS = frozenset(
     }
 )
 _AMBIGUOUS_QUERY_KEYS = frozenset({"code", "key"})
+_STATUS_VALUES = frozenset(
+    {
+        "active",
+        "closed",
+        "disabled",
+        "ended",
+        "enabled",
+        "error",
+        "expired",
+        "failure",
+        "inactive",
+        "invalid",
+        "none",
+        "ok",
+        "open",
+        "pending",
+        "running",
+        "started",
+        "stopped",
+        "success",
+        "unknown",
+        "valid",
+    }
+)
 _NON_SECRET_KEY_SUFFIXES = tuple(
     f"_{suffix}"
     for suffix in (
@@ -150,7 +174,7 @@ _PRIVATE_KEY_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
-_AWS_SECRET_RE = re.compile(r"(?i)\b(secret)\s+([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])")
+_AWS_SECRET_RE = re.compile(r"(?i)\b(secret)\s+([A-Za-z0-9/+=]{40,})(?![A-Za-z0-9/+=])")
 _GITHUB_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")
 _SLACK_TOKEN_RE = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 _GOOGLE_API_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")
@@ -258,16 +282,17 @@ _ENV_COMMAND_WORDS = (
 # command readable; otherwise an unquoted value with spaces is redacted as a
 # whole.
 _ENV_COMMAND_RE = re.compile(rf"(?i)\s+(?:{_ENV_COMMAND_WORDS})\b")
+_NEXT_ASSIGNMENT_RE = re.compile(r"[ \t]+[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:]")
 _ENV_ASSIGN_RE = re.compile(
     r"(?i)(?<![?&])\b((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)"
     r"(?:([\"'])(?!\[REDACTED:)(.*?)\2|"
     r"(?!\[REDACTED:)([^\s'\"&,;]+)([ \t]+[^\r\n]*)?)"
 )
 _SECRET_KV_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_] )\b([A-Za-z_][A-Za-z0-9_-]*)\b(\s*[=:]\s*)"
+    r"(?i)(?<![A-Za-z0-9_] )\b([A-Za-z_][A-Za-z0-9_-]*)\b([ \t]*[=:][ \t]*)"
     r"(?:([\"'])(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))(.*?)\3|"
     r"(?!(?:(?:true|false|null|none|nil)\b|\[REDACTED:))"
-    r"([^ \t\r\n&'\"][^\r\n&]*))"
+    r"([^ \t\r\n&'\"](?:(?!\s+[A-Za-z_][A-Za-z0-9_-]*[ \t]*[=:])[^\r\n&;])*))"
 )
 _QUOTED_JSON_ESCAPED_DOUBLE_RE = re.compile(
     r'(?P<key_quote>\\")(?P<key>[^"\\]+)(?P=key_quote)'
@@ -495,10 +520,14 @@ def _redact_secret_kv(match: re.Match[str]) -> str:
     normalized = _normalize_key(key)
     if normalized in {"cookie", "set_cookie"}:
         return match.group(0)
-    if normalized in {"authorization", "proxy_authorization"}:
-        value = (match.group(4) or match.group(5) or "").lstrip()
-        if value.startswith(PLACEHOLDER_PREFIX) or _AUTH_VALUE_SCHEME_RE.match(value):
-            return match.group(0)
+    value = (match.group(4) or match.group(5) or "").strip()
+    if value.lower() in _STATUS_VALUES:
+        return match.group(0)
+    if (
+        normalized in {"authorization", "proxy_authorization"}
+        and (value.startswith(PLACEHOLDER_PREFIX) or _AUTH_VALUE_SCHEME_RE.match(value))
+    ):
+        return match.group(0)
     if not is_sensitive_key(key):
         return match.group(0)
     quote = match.group(3) or ""
@@ -533,12 +562,20 @@ def _redact_connection_secret(match: re.Match[str]) -> str:
 
 
 def _redact_env_assignment(match: re.Match[str]) -> str:
-    prefix, quote, _, _, rest = match.groups()
+    prefix, quote, quoted_value, value, rest = match.groups()
     name = re.match(r"(?i)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)", prefix)
     if not name or not is_sensitive_key(name.group(1)):
         return match.group(0)
+    if (quoted_value or value or "").strip().lower() in _STATUS_VALUES:
+        return match.group(0)
     if quote:
-        return f"{prefix}{quote}{_placeholder('secret')}{quote}"
+        return f"{prefix}{quote}{_placeholder('secret')}{quote}{rest or ''}"
+    next_assignment = _NEXT_ASSIGNMENT_RE.search(rest or "")
+    if next_assignment:
+        return (
+            f"{prefix}{_placeholder('secret')}"
+            f"{(rest or '')[next_assignment.start():]}"
+        )
     if rest and not _ENV_COMMAND_RE.match(rest):
         return f"{prefix}{_placeholder('secret')}"
     return f"{prefix}{_placeholder('secret')}{rest or ''}"

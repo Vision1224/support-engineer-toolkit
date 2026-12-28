@@ -169,7 +169,9 @@ secrets, query secrets, email addresses, SSNs, then Luhn-valid card numbers.
 Nested mapping keys containing `password`, `passwd`, `pwd`, `secret`, `token`,
 `apikey`, `accessKey`, `accountKey`, `private_key`, or `private_key_id` in any
 case style are replaced wholesale, except descriptor names ending in `_count`,
-`_type`, `_name`, and similar.
+`_type`, `_name`, and similar. Unquoted values stop at the next `key=`
+assignment, `&`, or `;`, and status words such as `closed`, `expired`, and
+`none` stay readable.
 
 Recognised forms:
 
@@ -185,7 +187,7 @@ Recognised forms:
 | `[REDACTED:slack_webhook]` | `https://hooks.slack.com/services/...`, `.../workflows/...` |
 | `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user and passwords containing `/` or `@` |
 | `[REDACTED:secret]` | `password=`, `pass=`, `token=`, `export DB_PASSWORD=`, `PGPASSWORD=... psql`, `GITHUB_TOKEN=`, `--from-literal=KEY=`, `kind: Secret` data/stringData values, sensitive nested keys, JSON text such as `{"db_password": "..."}`, YAML `secretKey:` and block scalars, Azure `AccountKey=...`, ADO.NET `Password=...` |
-| `[REDACTED:aws_secret_access_key]` | a 40-character AWS secret after the word `secret` with no `=` |
+| `[REDACTED:aws_secret_access_key]` | a 40-or-more-character AWS secret after the word `secret` with no `=` |
 | `[REDACTED:private_key]` | PEM private-key blocks, including truncated headers with no END line and PGP `PRIVATE KEY BLOCK` |
 
 The transformation is idempotent: `redact(redact(x)) == redact(x)`. This is

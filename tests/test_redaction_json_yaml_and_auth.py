@@ -9,6 +9,34 @@ import pytest
 from support_engineer_toolkit.logs.redaction import redact_text
 
 
+def test_nested_yaml_password_is_redacted():
+    text = "db:\n  password: Zq7NestedYaml\n"
+    cleaned = redact_text(text)
+    assert "Zq7NestedYaml" not in cleaned
+    assert "password: [REDACTED:secret]" in cleaned
+
+
+def test_aws_style_secret_without_equals_is_redacted():
+    secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEKEY0001"
+    text = f"secret {secret} used"
+    cleaned = redact_text(text)
+    assert secret not in cleaned
+    assert "used" in cleaned
+    assert "[REDACTED:aws_secret_access_key]" in cleaned
+
+
+@pytest.mark.parametrize("status", ["closed", "expired", "none"])
+def test_session_status_words_and_following_key_stay_readable(status):
+    text = f"session={status} key=disk1"
+    assert redact_text(text) == text
+
+
+def test_session_secret_stops_at_next_key():
+    cleaned = redact_text("session=Zq7SessionSecret key=disk1")
+    assert "Zq7SessionSecret" not in cleaned
+    assert cleaned == "session=[REDACTED:secret] key=disk1"
+
+
 def test_json_text_in_message_redacts_sensitive_keys_but_keeps_other_fields():
     text = '{"user":"a","password":"Zq7JsonPassword","token_count":3,"code":200}'
     cleaned = redact_text(text)
