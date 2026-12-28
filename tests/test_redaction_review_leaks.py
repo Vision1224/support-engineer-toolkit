@@ -74,3 +74,26 @@ def test_named_value_json_list_value_is_redacted_in_structured_data():
     assert "Zq7StructuredValue" not in str(cleaned)
     assert cleaned[0]["name"] == "DB_PASSWORD"
     assert cleaned[0]["value"] == "[REDACTED:secret]"
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ('[example@1 SMTP_PASS="Zq7Structured"]', "Zq7Structured"),
+        ('{"env":{"SMTP_PASS":"Zq7NestedJson"}}', "Zq7NestedJson"),
+        ("agent SMTP_PASS=Zq7UserAgent", "Zq7UserAgent"),
+        ("SMTP_PASS:Zq7RemoteUser", "Zq7RemoteUser"),
+        (
+            '{"env":[{"name":"SMTP_PASS","value":"Zq7NestedNamedValue"}]}',
+            "Zq7NestedNamedValue",
+        ),
+    ],
+)
+def test_new_env_names_do_not_leak_from_other_fields(text, secret):
+    assert secret not in redact_text(text)
+
+
+def test_new_env_names_do_not_leak_from_nested_structured_data():
+    cleaned = redact_value({"env": {"SMTP_PASS": "Zq7StructuredNested"}})
+    assert "Zq7StructuredNested" not in str(cleaned)
+    assert cleaned == {"env": {"SMTP_PASS": "[REDACTED:secret]"}}

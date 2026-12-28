@@ -361,7 +361,7 @@ _CONNECTION_SECRET_RE = re.compile(
     r"([^;&\r\n]*)(?=;|&|\r?\n|$)"
 )
 _QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&]([A-Za-z0-9_-]+(?:\[[A-Za-z0-9_-]+\])*)=)([^&\s#]+)"
+    r"(?i)([?&]([A-Za-z0-9_-]+(?:\[[A-Za-z0-9_-]+\])*)=)([^&\s#;]+)"
 )
 _EMAIL_RE = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])"
