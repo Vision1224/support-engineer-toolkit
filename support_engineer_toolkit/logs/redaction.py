@@ -162,6 +162,9 @@ _STATUS_VALUES = frozenset(
 _VALUE_ENDS_AT_WHITESPACE_KEYS = frozenset(
     {"session", "session_id", "sessionid", "sid"}
 )
+_SMALL_NUMBER_KEYS = frozenset(
+    {"pass", "sid", "session", "session_id", "sessionid"}
+)
 _NON_SECRET_KEY_SUFFIXES = tuple(
     f"_{suffix}"
     for suffix in (
@@ -217,7 +220,8 @@ _AUTH_VALUE_SCHEME_RE = re.compile(r"(?i)^(?:basic|digest|negotiate|ntlm|token|b
 _COMMAND_PASSWORD_RE = re.compile(
     r"(?i)\b((?:mysql|mysqldump|mariadb|mariadb-dump|sshpass|psexec|az\s+login|"
     r"docker\s+login|podman\s+login|helm(?:\s+registry)?\s+login)"
-    r"\b[^\n]*?\s(?:-p(?:\s+|=)?|--password(?:\s+|=)))(['\"]?)([^\s'\"]+)\2"
+    r"\b[^\n]*?\s)(?P<flag>(?-i:-p)(?:\s+|=)?|--password(?:\s+|=))"
+    r"(['\"]?)([^\s'\"]+)\3"
 )
 # ``curl -u user:password`` and ``curl --user=user:password``. The user name is
 # not a secret, so it is preserved.
@@ -699,10 +703,18 @@ def _redact_secret_kv(match: re.Match[str]) -> str:
     value = (match.group(4) or match.group(5) or "").strip()
     if value.lower() in _STATUS_VALUES:
         return match.group(0)
+    if normalized in _SMALL_NUMBER_KEYS and _looks_like_small_number(value):
+        return match.group(0)
     unquoted = match.group(5)
     if unquoted:
         split = re.match(r"(\S+)([ \t]+)(.*)", unquoted, re.DOTALL)
         if split and split.group(1).lower() in _STATUS_VALUES:
+            return match.group(0)
+        if (
+            split
+            and normalized in _SMALL_NUMBER_KEYS
+            and _looks_like_small_number(split.group(1))
+        ):
             return match.group(0)
         if split and normalized in _VALUE_ENDS_AT_WHITESPACE_KEYS:
             return (
@@ -747,12 +759,21 @@ def _redact_connection_secret(match: re.Match[str]) -> str:
     return f"{match.group(1)}{match.group(2)}{_placeholder('secret')}"
 
 
+def _looks_like_small_number(value: str) -> bool:
+    return value.isdigit() and len(value) <= 5 and int(value) <= 65535
+
+
 def _redact_env_assignment(match: re.Match[str]) -> str:
     prefix, quote, quoted_value, value, rest = match.groups()
     name = re.match(r"(?i)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)", prefix)
     if not name or not is_sensitive_key(name.group(1)):
         return match.group(0)
-    if (quoted_value or value or "").strip().lower() in _STATUS_VALUES:
+    raw_value = (quoted_value or value or "").strip()
+    if raw_value.lower() in _STATUS_VALUES:
+        return match.group(0)
+    if _normalize_key(name.group(1)) in _SMALL_NUMBER_KEYS and _looks_like_small_number(
+        raw_value
+    ):
         return match.group(0)
     if quote:
         return f"{prefix}{quote}{_placeholder('secret')}{quote}{rest or ''}"
@@ -927,7 +948,10 @@ def redact_text(text: str) -> str:
     )
     result = _sub_if(
         _COMMAND_PASSWORD_RE,
-        lambda m: f"{m.group(1)}{m.group(2)}{_placeholder('command_password')}{m.group(2)}",
+        lambda m: (
+            f"{m.group(1)}{m.group('flag')}{m.group(3)}"
+            f"{_placeholder('command_password')}{m.group(3)}"
+        ),
         result,
         any(word in lower for word in _COMMAND_WORDS),
     )
