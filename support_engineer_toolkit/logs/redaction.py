@@ -42,9 +42,13 @@ _SLACK_WEBHOOK_RE = re.compile(
     r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
 )
 _NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
-# A word, keeping quoted parts together, as in ``/user:"corp\\my user"``.
-_SHELL_WORD_RE = re.compile(r"""(?:"[^"\r\n]*"?|'[^'\r\n]*'|[^ \t\r\n"'])+|'""")
-_SHELL_SEPARATORS = frozenset({"&", "&&", "|", "||", ";", ">", ">>", "2>&1"})
+# A word, keeping quoted parts together, as in ``/user:"corp\\my user"``. A
+# single quote groups only when it closes at the end of a word, so that an
+# apostrophe inside a password does not split it.
+_SHELL_WORD_RE = re.compile(r"""(?:'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|[^ \t\r\n"])+""")
+_SHELL_SEPARATORS = frozenset(
+    {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
+)
 # Quoted attribute values may hold ``>``. No part of a tag may hold ``<``, so an
 # unclosed tag is not rescanned at every character.
 _XML_TAG_RE = re.compile(
