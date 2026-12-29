@@ -51,7 +51,7 @@ _SHELL_WORD_RE = re.compile(
 )
 _SHELL_CHAINS = ("|", "&&")
 # Text attached to a password by ``|`` or ``&&``. It may be the rest of it.
-_ATTACHED_TAIL_RE = re.compile(r"""(?:\^?\||&&)+([^ \t\r\n"|&]+)""")
+_ATTACHED_TAIL_RE = re.compile(r"""(?:\^?\||&&)+((?:"[^"\r\n]*"?|[^ \t\r\n"|&])+)""")
 _SHELL_SEPARATORS = frozenset(
     {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
 )
@@ -2512,7 +2512,6 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_yaml_flow_named_pairs(body)
     body = _redact_sensitive_assignments(body)
     body = _redact_urls(body)
-    body = _redact_net_use(body)
     body = _redact_commands(body)
     body = _redact_xml_elements(body)
     body = _XML_TAG_RE.sub(_redact_xml_attribute_tag, body)
@@ -2530,6 +2529,9 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_known_tokens(body)
     body = _redact_slack_webhooks(body)
     body = _redact_simple_pii(body)
+    # After the scanners above: hiding a word first could take away the command
+    # or flag they look for.
+    body = _redact_net_use(body)
     # Last, so that whole secrets and addresses are never split first.
     body = _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), body)
     return f"{body}{newline}"
