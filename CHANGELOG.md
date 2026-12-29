@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- RFC 5424 syslog lines whose version has a leading zero, such as `001`, are no
+  longer read as version 1.
 - SendGrid keys, Hugging Face tokens, `net use` passwords and XML
   `key`/`value` secrets are now redacted. With a drive letter, `net use` used to
   hide the share path and leave the password.

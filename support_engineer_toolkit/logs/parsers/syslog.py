@@ -100,7 +100,10 @@ class Rfc5424Parser:
         if not match:
             raise ParseError("unparseable", "line does not start with '<PRI>VERSION'")
         _priority, severity, facility = _parse_priority(match.group("pri"))
-        version = int(match.group("version"))
+        raw_version = match.group("version")
+        if len(raw_version) > 1 and raw_version.startswith("0"):
+            raise ParseError("unparseable", "RFC 5424 version has a leading zero")
+        version = int(raw_version)
         if version != 1:
             raise ParseError("unsupported_version", f"unsupported RFC 5424 version: {version}")
 
