@@ -1,0 +1,7 @@
+this line matches no supported format
+<999>1 2024-05-01T12:09:00Z host app - - - priority out of range
+{"timestamp":"not-a-time","message":"bad timestamp"}
+<134>1 2024-05-01T12:10:00Z host app - - [broken structured data
+{"timestamp":"2024-05-01T12:11:00Z",
+<34>1 - host app - - - nil timestamp
+192.0.2.50 - - [32/Foo/2024:99:99:99 +0000] "GET / HTTP/1.1" 200 1

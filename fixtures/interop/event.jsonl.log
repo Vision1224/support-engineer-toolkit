@@ -1,0 +1,1 @@
+{"timestamp":"2024-05-01T08:34:56-04:00","level":"info","host":"api-01","app":"payments","pid":4242,"message":"charge accepted for order 1234"}
