@@ -122,3 +122,30 @@ def test_password_with_quote_and_comma_stays_redacted(url):
 def test_anchored_secret_flow_mapping_is_redacted():
     cleaned = redact_text("kind: Secret\ndata:\n  &x {a: Zq7Hunter2, b: c}")
     assert "Zq7Hunter2" not in cleaned
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cookie: Zq7SessionSecret; bob@example.com",
+        "Cookie: session Zq7SessionSecret rejected for bob@example.com",
+        "Set-Cookie: Zq7SessionSecret bob@example.com",
+        f"Cookie: Zq7SessionSecret {_GITHUB}",
+        "Cookie: Zq7SessionSecret 123-45-6789",
+        f"Cookie: {_AWS}/Zq7SessionSecret",
+        "Cookie: Zq7SessionSecret; a=b",
+        "Cookie: password: Zq7SessionSecret token=abc",
+    ],
+)
+def test_bare_cookie_text_never_survives_beside_a_recognised_value(text):
+    assert "Zq7SessionSecret" not in redact_text(text)
+
+
+def test_folded_cookie_header_still_hides_the_next_line():
+    assert "Zq7SessionSecret" not in redact_text("Set-Cookie: Bearer \n  Zq7SessionSecret")
+
+
+def test_address_containing_a_key_shaped_run_is_hidden_whole():
+    cleaned = redact_text(f"Zq7SessionSecret@{_AWS}.Path=/")
+    assert "Zq7SessionSecret" not in cleaned
+    assert _AWS not in cleaned

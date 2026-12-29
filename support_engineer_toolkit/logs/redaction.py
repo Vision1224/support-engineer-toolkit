@@ -512,10 +512,14 @@ def _has_text_beside_cookies(body: str) -> bool:
     name, _, value = body.partition(":")
     if name.strip().lower() not in {"cookie", "set-cookie"}:
         return False
-    return any(
-        part.strip() and "=" not in part and part.strip().lower() not in _COOKIE_ATTRS
-        for part in value.split(";")
-    )
+    for part in value.split(";"):
+        key, separator, _ = part.strip().partition("=")
+        if not separator:
+            if key and key.lower() not in _COOKIE_ATTRS:
+                return True
+        elif any(char.isspace() or char == ":" for char in key.strip()):
+            return True
+    return False
 
 
 @dataclass
@@ -1128,7 +1132,7 @@ def _redact_known_tokens(body: str) -> str:
                 continue
         out.append(body[index:end])
         index = end
-    return _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), "".join(out))
+    return "".join(out)
 
 
 def _redact_slack_webhooks(body: str) -> str:
@@ -2357,10 +2361,15 @@ def _scan_line(line: str, state: _State) -> str:
     newline = line[len(body):]
     header = _header_redaction(body)
     if header is not None:
-        if header != body and _has_text_beside_cookies(body):
-            body = header
-            pass_through_header = True
-        elif header != body:
+        if _has_text_beside_cookies(body):
+            # Which words are secret cannot be told apart here, so the whole
+            # value is hidden.
+            if body.rstrip().lower().endswith(
+                ("bearer", "basic", "token", "digest", "negotiate", "ntlm")
+            ):
+                state.folded_header = True
+            return f"{body[: body.find(':') + 1]} {_placeholder('secret')}{newline}"
+        if header != body:
             if header.rstrip().lower().endswith(
                 ("bearer", "basic", "token", "digest", "negotiate", "ntlm")
             ):
@@ -2392,6 +2401,8 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_known_tokens(body)
     body = _redact_slack_webhooks(body)
     body = _redact_simple_pii(body)
+    # Last, so that whole secrets and addresses are never split first.
+    body = _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), body)
     return f"{body}{newline}"
 
 
