@@ -198,8 +198,8 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 | `[REDACTED:jwt]` | three-part JWTs |
 | `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user (`redis://:pass@host`) and passwords containing `/` or `@` |
 | `[REDACTED:email]` | email addresses |
-| `[REDACTED:ssn]` | `123-45-6789` |
-| `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers |
+| `[REDACTED:ssn]` | `123-45-6789`. Without dashes, a field named like `ssn` or `social_security` is replaced with `[REDACTED:secret]` |
+| `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers. A JSON number is treated as a card only if it also starts with 2 to 6 |
 | `[REDACTED:private_key]` | PEM private-key blocks, including a truncated header with no END line and PGP `PRIVATE KEY BLOCK` |
 
 Field names that contain `password`, `passwd`, `pwd`, `secret`, `token`,
@@ -351,7 +351,8 @@ Check output before you share it. These cases are known:
 - An access key ID followed by `/` and its secret key hides only the ID unless
   the word `secret` comes before them.
 - `--password value` is recognised; `--passwd value` is not.
-- A card number written as a JSON number, not as text, is not hidden.
+- A social security number written without dashes is hidden only when its field
+  name says what it is, such as `ssn` or `social_security`.
 - A cookie header line that ends in a bare word such as `Bearer` hides the next
   line too. If that line was `kind: Secret`, the values after it are not
   recognised as secret values.

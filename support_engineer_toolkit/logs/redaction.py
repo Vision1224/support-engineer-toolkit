@@ -43,6 +43,16 @@ _SLACK_WEBHOOK_RE = re.compile(
 )
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
+# Field names that say the value is a social security number, with or without dashes.
+_SSN_KEY_ENDINGS = (
+    "ssn",
+    "ssnnumber",
+    "ssnno",
+    "socialsecurity",
+    "socialsecuritynumber",
+    "socialsecurityno",
+    "socialsecuritynum",
+)
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -363,6 +373,8 @@ def is_sensitive_key(key: str) -> bool:
     if normalized in _SENSITIVE_KEYS:
         return True
     compact = normalized.replace("_", "")
+    if compact.endswith(_SSN_KEY_ENDINGS):
+        return True
     if any(
         token in compact
         for token in (
@@ -2423,6 +2435,18 @@ def redact_text(
     return "".join(_scan_line(line, active) for line in lines)
 
 
+def _is_numeric_card(value: float) -> bool:
+    """Whether a number, as opposed to text, is a payment card number.
+
+    Cards start with 2 to 6. Millisecond and nanosecond timestamps start with 1,
+    and some of them pass the checksum, so they are not taken for cards.
+    """
+    if not 10**12 <= value < 10**19 or value != int(value):
+        return False
+    digits = str(int(value))
+    return digits[0] in "23456" and _luhn(digits)
+
+
 def redact_value(value: Any, *, max_depth: int = 32) -> Any:
     """Recursively redact a JSON-compatible value."""
     if max_depth <= 0:
@@ -2467,9 +2491,11 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
             return "NaN" if math.isnan(value) else (
                 "Infinity" if value > 0 else "-Infinity"
             )
+        return _placeholder("payment_card") if _is_numeric_card(value) else value
+    if value is None or isinstance(value, bool):
         return value
-    if value is None or isinstance(value, (bool, int)):
-        return value
+    if isinstance(value, int):
+        return _placeholder("payment_card") if _is_numeric_card(value) else value
     return redact_text(str(value))
 
 
