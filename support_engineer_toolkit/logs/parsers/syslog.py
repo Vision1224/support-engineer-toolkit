@@ -19,7 +19,7 @@ from .base import (
 RFC5424 = "syslog-rfc5424"
 RFC3164 = "syslog-rfc3164"
 
-RFC5424_RE = re.compile(r"^<(?P<pri>\d{1,3})>(?P<version>0|[1-9]\d{0,2}) (?P<rest>.*)$")
+RFC5424_RE = re.compile(r"^<(?P<pri>\d{1,3})>(?P<version>\d{1,3}) (?P<rest>.*)$")
 RFC3164_RE = re.compile(
     r"^<(?P<pri>\d{1,3})>(?P<ts>[A-Za-z]{3}[ ]+\d{1,2} \d{2}:\d{2}:\d{2}) (?P<rest>.*)$"
 )
@@ -100,7 +100,10 @@ class Rfc5424Parser:
         if not match:
             raise ParseError("unparseable", "line does not start with '<PRI>VERSION'")
         _priority, severity, facility = _parse_priority(match.group("pri"))
-        version = int(match.group("version"))
+        raw_version = match.group("version")
+        if len(raw_version) > 1 and raw_version.startswith("0"):
+            raise ParseError("unparseable", "RFC 5424 version has a leading zero")
+        version = int(raw_version)
         if version != 1:
             raise ParseError("unsupported_version", f"unsupported RFC 5424 version: {version}")
 

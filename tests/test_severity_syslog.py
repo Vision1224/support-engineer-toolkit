@@ -13,7 +13,7 @@ import pytest
 
 from support_engineer_toolkit.logs.diagnostics import Diagnostic, DiagnosticSink
 from support_engineer_toolkit.logs.limits import TRUNCATION_MARKER
-from support_engineer_toolkit.logs.parsers import ParseError
+from support_engineer_toolkit.logs.parsers import ParseError, detect_format
 from support_engineer_toolkit.logs.parsers.syslog import RFC3164, RFC5424
 from support_engineer_toolkit.logs.severity import (
     SEVERITIES,
@@ -412,6 +412,10 @@ def test_rfc5424_rejects_a_version_with_a_leading_zero(parse_one, version):
     with pytest.raises(ParseError) as excinfo:
         parse_one("rfc5424", rfc5424(version=version))
     assert excinfo.value.code == "unparseable"
+
+
+def test_a_leading_zero_version_is_still_recognised_as_rfc5424():
+    assert detect_format(rfc5424(version="001")) == "rfc5424"
 
 
 def test_rfc5424_three_digit_version_is_reported_as_unsupported(parse_one):
