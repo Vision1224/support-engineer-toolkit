@@ -7,6 +7,14 @@ into one deterministic, redacted JSON Lines stream.
 This repository currently ships the `logs` capability.
 It has no runtime dependencies beyond Python 3.11+.
 
+**Remove secrets from logs before you share them.** Redaction is pattern based, so
+read the output before you send it (see [Limitations](#limitations)).
+
+```bash
+pip install "git+https://github.com/Vision1224/support-engineer-toolkit@v0.1.0"
+set-logs ingest app.log --output clean.jsonl
+```
+
 ## Quick start
 
 Run these from a copy of this repository:
