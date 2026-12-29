@@ -15,6 +15,9 @@ pip install "git+https://github.com/Vision1224/support-engineer-toolkit@v0.1.0"
 set-logs ingest app.log --output clean.jsonl
 ```
 
+It reads syslog, JSON Lines and Apache/NGINX access logs. Lines in other formats are
+reported and left out of the output, and older RFC 3164 syslog needs `--assume-year`.
+
 ## Quick start
 
 Run these from a copy of this repository:
