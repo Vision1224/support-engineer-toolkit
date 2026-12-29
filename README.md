@@ -36,6 +36,9 @@ python -m pip install .
 set-logs demo
 ```
 
+Windows has no system timezone database. To use named timezones such as
+`America/Denver` there, install with `python -m pip install ".[tz]"`.
+
 ## What it guarantees
 
 - **One schema for every format.** Each accepted line becomes a canonical
@@ -348,6 +351,7 @@ Check output before you share it. These cases are known:
 - An access key ID followed by `/` and its secret key hides only the ID unless
   the word `secret` comes before them.
 - `--password value` is recognised; `--passwd value` is not.
+- A card number written as a JSON number, not as text, is not hidden.
 - A cookie header line that ends in a bare word such as `Bearer` hides the next
   line too. If that line was `kind: Secret`, the values after it are not
   recognised as secret values.
@@ -373,7 +377,7 @@ support_engineer_toolkit/logs/
   cli.py            ingest and demo commands
 tests/              regression tests
 fixtures/           documented synthetic inputs
-docs/               interoperability contract and acceptance evidence
+docs/               interoperability contract and release notes
 ```
 
 ## License
