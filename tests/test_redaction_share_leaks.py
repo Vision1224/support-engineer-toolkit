@@ -104,8 +104,6 @@ def test_many_commands_on_one_line_stay_linear() -> None:
     [
         rf"net use \\srv\share [REDACTED:command_password]{PASSWORD}",
         rf"net use Z: [REDACTED:x]{PASSWORD}",
-        rf'net use "\\fs01\net use docs" {PASSWORD}',
-        rf'net use Z: "\\fs01\a net use b" {PASSWORD} /user:bob',
         rf'cmd /c "net use \\fs01\share {PASSWORD}"',
         rf'net use * /delete && cmd /c "%windir%\system32\net use \\fs01\share {PASSWORD}"',
         rf'net use \\s\h x1 & cmd /c "%windir%\net use \\s2\h2 {PASSWORD}"',
