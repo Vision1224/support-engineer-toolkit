@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -274,3 +275,23 @@ def test_closed_stdin_is_reported_without_a_traceback(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", None)
     assert main(["ingest", "-"]) == 1
     assert "standard input" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("link", ["same", "hardlink", "symlink"])
+def test_demo_output_never_overwrites_the_fixture(tmp_path, link):
+    fixture = tmp_path / "mixed.log"
+    original = (Path(__file__).resolve().parents[1] / "fixtures" / "mixed.log").read_bytes()
+    fixture.write_bytes(original)
+    destination = fixture
+    if link != "same":
+        destination = tmp_path / "alias.log"
+        try:
+            (os.link if link == "hardlink" else os.symlink)(fixture, destination)
+        except OSError:
+            pytest.skip("links unavailable")
+
+    completed = run_cli("demo", "--fixtures", str(fixture), "--output", str(destination))
+
+    assert completed.returncode == 1
+    assert b"--output" in completed.stderr
+    assert fixture.read_bytes() == original

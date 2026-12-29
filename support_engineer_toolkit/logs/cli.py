@@ -282,6 +282,9 @@ def run_demo(args: argparse.Namespace) -> int:
     if not fixture.is_file():
         print(f"set-logs: fixture not found: {fixture}", file=sys.stderr)
         return 1
+    if args.output and _output_aliases_input(args.output, [str(fixture)]):
+        print("set-logs: --output must be different from the fixture file", file=sys.stderr)
+        return 1
     options = IngestOptions(
         format=args.format,
         default_tz=args.default_tz,
