@@ -366,6 +366,8 @@ def iter_records(
 
 def _open_source(path: str) -> tuple[str, BinaryIO, bool]:
     if path == "-":
+        if sys.stdin is None:
+            raise IngestError("cannot read standard input: it is closed")
         return "<stdin>", sys.stdin.buffer, False
     try:
         handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
