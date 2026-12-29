@@ -50,6 +50,9 @@ def test_other_numbers_are_left_alone(number):
         "socialSecurityNumber",
         "Social-Security-No",
         "employee_social_security_number",
+        "employeeSocialSecurityNumber",
+        "userSSN",
+        "customerSsn",
     ],
 )
 def test_field_named_for_a_social_security_number_is_hidden(name):
@@ -73,3 +76,11 @@ def test_ingest_hides_numeric_card_and_social_security_fields(tmp_path, capsys):
     output = capsys.readouterr().out
     assert str(_CARD) not in output
     assert "123456789" not in output
+
+
+@pytest.mark.parametrize(
+    "name", ["issn", "eissn", "process_n", "processN", "loss_n", "class_n", "assn_no", "has_ssn", "ISSN", "eISSN"]
+)
+def test_names_that_only_look_alike_are_left_alone(name):
+    assert redact_value({name: 123456789}) == {name: 123456789}
+    assert redact_text(f"{name}=123456789") == f"{name}=123456789"

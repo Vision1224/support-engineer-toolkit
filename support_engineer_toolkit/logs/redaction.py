@@ -43,16 +43,14 @@ _SLACK_WEBHOOK_RE = re.compile(
 )
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
-# Field names that say the value is a social security number, with or without dashes.
-_SSN_KEY_ENDINGS = (
-    "ssn",
-    "ssnnumber",
-    "ssnno",
-    "socialsecurity",
-    "socialsecuritynumber",
-    "socialsecurityno",
-    "socialsecuritynum",
+# Field names that say the value is a social security number, with or without
+# dashes. ``ssn`` must be its own word, so that ``issn`` or ``process_n`` are not
+# caught. "Social security" cannot be mistaken, so it may follow other letters.
+_SSN_KEY_RE = re.compile(
+    r"(?:(?<![a-z0-9])ssn(?:_?(?:number|no))?|social_?security(?:_?(?:number|no|num))?)$"
 )
+# The same word at a camelCase boundary, as in ``userSSN``.
+_CAMEL_SSN_RE = re.compile(r"[a-z0-9](?:SSN|Ssn)(?:Number|No)?$")
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -373,7 +371,8 @@ def is_sensitive_key(key: str) -> bool:
     if normalized in _SENSITIVE_KEYS:
         return True
     compact = normalized.replace("_", "")
-    if compact.endswith(_SSN_KEY_ENDINGS):
+    named_ssn = _SSN_KEY_RE.search(normalized) or _CAMEL_SSN_RE.search(key)
+    if named_ssn and not normalized.startswith(("has_", "is_")):
         return True
     if any(
         token in compact

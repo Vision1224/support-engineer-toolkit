@@ -199,7 +199,7 @@ Redaction runs before truncation and serialization. Placeholders are stable:
 | `[REDACTED:credentials]` | URL userinfo for any scheme, including an empty user (`redis://:pass@host`) and passwords containing `/` or `@` |
 | `[REDACTED:email]` | email addresses |
 | `[REDACTED:ssn]` | `123-45-6789`. Without dashes, a field named like `ssn` or `social_security` is replaced with `[REDACTED:secret]` |
-| `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers. A JSON number is treated as a card only if it also starts with 2 to 6 |
+| `[REDACTED:payment_card]` | Luhn-valid 13-19 digit numbers. A JSON number is treated as a card only if it also starts with 2 to 6, so a large ID or byte count that passes the check is hidden too. The process ID field is not checked |
 | `[REDACTED:private_key]` | PEM private-key blocks, including a truncated header with no END line and PGP `PRIVATE KEY BLOCK` |
 
 Field names that contain `password`, `passwd`, `pwd`, `secret`, `token`,
