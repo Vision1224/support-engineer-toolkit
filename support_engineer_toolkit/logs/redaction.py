@@ -42,14 +42,19 @@ _SLACK_WEBHOOK_RE = re.compile(
     r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
 )
 _NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
-_SHELL_WORD_RE = re.compile(r'"[^"\r\n]*"|[^ \t\r\n]+')
-# The length limit keeps an unclosed tag from being rescanned at every character.
-_XML_TAG_RE = re.compile(r"<[A-Za-z][^<>]{0,2000}>")
+# A word, keeping quoted parts together, as in ``/user:"corp\\my user"``.
+_SHELL_WORD_RE = re.compile(r"""(?:"[^"\r\n]*"?|'[^'\r\n]*'|[^ \t\r\n"'])+|'""")
+_SHELL_SEPARATORS = frozenset({"&", "&&", "|", "||", ";", ">", ">>", "2>&1"})
+# Quoted attribute values may hold ``>``. No part of a tag may hold ``<``, so an
+# unclosed tag is not rescanned at every character.
+_XML_TAG_RE = re.compile(
+    r"""<[A-Za-z](?:[^<>"']|"[^"<\r\n]*"|'[^'<\r\n]*'){0,2000}>"""
+)
 _XML_NAME_ATTR_RE = re.compile(
     r"""\b(?:key|name)\s*=\s*(["'])([^"'\r\n]{1,100})\1""", re.IGNORECASE
 )
 _XML_VALUE_ATTR_RE = re.compile(
-    r"""(\bvalue\s*=\s*["'])(?!\[REDACTED:)[^"'\r\n]+""", re.IGNORECASE
+    r"""(\bvalue\s*=\s*(["']))(?!\[REDACTED:)(?:(?!\2)[^\r\n])+""", re.IGNORECASE
 )
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
@@ -2250,20 +2255,43 @@ def _redact_simple_pii(body: str) -> str:
     output.append(body[position:])
     return "".join(output)
 
-def _redact_net_use(body: str) -> str:
-    """``net use [drive] \\\\server\\share [password] [/switches]``."""
-    command = _NET_USE_RE.search(body)
-    if command is None:
-        return body
-    share_seen = False
-    for word in _SHELL_WORD_RE.finditer(body, command.end()):
-        value = word[0]
-        if not share_seen:
-            share_seen = value.lstrip('"').startswith("\\\\")
-        elif value.startswith(("&", "|", ";", ">")):
+def _names_share(word: str) -> bool:
+    return word.lstrip("\"'").startswith(("\\\\", "//", "%", "$"))
+
+
+def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
+    """The words after one ``net use`` that may be its password."""
+    found = []
+    # The second word, unless it is visibly the share or a switch.
+    if len(words) > 1 and not (
+        _names_share(words[1][0]) or words[1][0].startswith(("/", "-", PLACEHOLDER_PREFIX))
+    ):
+        found.append(words[1])
+    for index, word in enumerate(words):
+        if _names_share(word[0]):
+            for later in words[index + 1 :]:
+                if later[0] != "*" and not later[0].startswith(("/", PLACEHOLDER_PREFIX)):
+                    if later not in found:
+                        found.append(later)
+                    break
             break
-        elif not value.startswith(("/", "*", PLACEHOLDER_PREFIX)):
-            return f"{body[:word.start()]}{_placeholder('command_password')}{body[word.end():]}"
+    return found
+
+
+def _redact_net_use(body: str) -> str:
+    """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
+    commands = list(_NET_USE_RE.finditer(body))
+    spans: list[tuple[int, int]] = []
+    for number, command in enumerate(commands):
+        limit = commands[number + 1].start() if number + 1 < len(commands) else len(body)
+        words: list[re.Match[str]] = []
+        for word in _SHELL_WORD_RE.finditer(body, command.end(), limit):
+            if word[0] in _SHELL_SEPARATORS:
+                break
+            words.append(word)
+        spans.extend(secret.span() for secret in _net_use_secrets(words))
+    for start, end in sorted(spans, reverse=True):
+        body = f"{body[:start]}{_placeholder('command_password')}{body[end:]}"
     return body
 
 

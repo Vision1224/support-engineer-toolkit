@@ -24,6 +24,18 @@ HUGGINGFACE = "hf" + "_" + FILL + "ab"
         (rf'net use Z: "\\fs01\my share" {PASSWORD}', PASSWORD),
         (rf'net use \\fs01\share "{PASSWORD} two"', PASSWORD),
         (rf"net.exe  use \\fs01\share {PASSWORD}", PASSWORD),
+        (rf"net use '\\fs01\share' {PASSWORD}", PASSWORD),
+        (rf"net use //fs01/share {PASSWORD}", PASSWORD),
+        (rf"net use %SHARE% {PASSWORD}", PASSWORD),
+        (rf"net use $share {PASSWORD}", PASSWORD),
+        (rf"net use \\fs01\share /delete & net use \\fs01\share {PASSWORD}", PASSWORD),
+        (rf"net use \\a\b x1 && net use \\fs01\share {PASSWORD}", PASSWORD),
+        (rf"net use \\fs01\share *{PASSWORD}", PASSWORD),
+        (rf"net use \\fs01\share &{PASSWORD}", PASSWORD),
+        (rf'net use \\fs01\share /user:"corp\my user" {PASSWORD}', PASSWORD),
+        (f'<add key="Password" value="ab\'{PASSWORD}"/>', PASSWORD),
+        (f'<add key="Password" value="ab>{PASSWORD}"/>', PASSWORD),
+        (f'<add value="ab>{PASSWORD}" key="Password"/>', PASSWORD),
         (f'<add key="ApiSecret" value="{PASSWORD}" />', PASSWORD),
         (f"<add value='{PASSWORD}' key='Password'/>", PASSWORD),
     ],
@@ -52,7 +64,7 @@ def test_share_path_survives() -> None:
     assert r"\\fs01\share" in out
 
 
-@pytest.mark.parametrize("unit", ["<a ", "<add key=", r"net use \\s ", "hf_", "SG."])
+@pytest.mark.parametrize("unit", ["<a ", "<add key=", r"net use \\s ", '<a "', "<a 'x' ", 'net use "', "hf_", "SG."])
 def test_repeated_fragments_stay_fast(unit: str) -> None:
     start = time.perf_counter()
     redact_text(unit * 20000)
