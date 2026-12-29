@@ -192,7 +192,7 @@ Recognised forms:
 
 The transformation is idempotent: `redact(redact(x)) == redact(x)`. This is
 tested for every rule. Patterns are linear-time; 1 MiB adversarial lines are
-covered with a one-second bound. Redaction is pattern based: it recognises the forms
+covered by timing tests. Redaction is pattern based: it recognises the forms
 above and can miss other shapes. Homoglyph or fullwidth key names, zero-width
 characters inside key names, base64-encoded config text, and key names split
 across fields are out of scope. Redaction reduces accidental disclosure but

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from support_engineer_toolkit.logs.cli import _serialize_records
+from support_engineer_toolkit.logs.cli import _serialize_records, main
 from support_engineer_toolkit.logs.model import LogRecord
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,3 +268,9 @@ def test_invalid_format_choice_is_a_usage_error(fixtures):
     completed = run_cli("ingest", str(fixtures / "app.jsonl"), "--format", "nope")
     assert completed.returncode == 2
     assert b"invalid choice" in completed.stderr
+
+
+def test_closed_stdin_is_reported_without_a_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", None)
+    assert main(["ingest", "-"]) == 1
+    assert "standard input" in capsys.readouterr().err

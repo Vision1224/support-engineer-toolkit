@@ -4,12 +4,17 @@ Interoperable log ingestion for support engineering. The toolkit turns
 RFC 5424 syslog, RFC 3164 syslog, JSON Lines, and Apache/NGINX access logs
 into one deterministic, redacted JSON Lines stream.
 
-This repository currently ships the `logs` capability (assignment OH15).
+This repository currently ships the `logs` capability.
 It has no runtime dependencies beyond Python 3.11+.
 
 ## Quick start
 
+Run these from a copy of this repository:
+
 ```bash
+git clone https://github.com/Vision1224/support-engineer-toolkit.git
+cd support-engineer-toolkit
+
 # Self-verifying demonstration over the synthetic fixtures.
 python -m support_engineer_toolkit.logs demo
 
@@ -25,9 +30,14 @@ cat fixtures/app.jsonl | python -m support_engineer_toolkit.logs ingest \
 Install the console script if you prefer `set-logs`:
 
 ```bash
-python -m pip install -e .
+python -m venv .venv
+. .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install .
 set-logs demo
 ```
+
+Windows has no system timezone database. To use named timezones such as
+`America/Denver` there, install with `python -m pip install ".[tz]"`.
 
 ## What it guarantees
 
@@ -303,9 +313,8 @@ The test extra pins `hypothesis==6.112.1`; it is not a runtime dependency.
 
 The suite covers parser format handling, timezone normalization, malformed
 records, cross-format interoperability, redaction, resource limits, CLI
-behavior, and byte-level determinism. See
-[`docs/acceptance-evidence.md`](docs/acceptance-evidence.md) for the recorded
-EES evidence.
+behavior, and byte-level determinism. Some tests measure speed and can fail on
+a busy machine; run those again by themselves.
 
 ## Limitations
 
@@ -333,6 +342,26 @@ EES evidence.
 - Sorting is bounded by `--max-records`; for larger historical merges, sort
   externally after ingest.
 
+## Known gaps
+
+Check output before you share it. These cases are known:
+
+- In `http://localhost:6379 secret@cache`, the text after the port and space is
+  not treated as part of the URL, so it stays.
+- An access key ID followed by `/` and its secret key hides only the ID unless
+  the word `secret` comes before them.
+- `--password value` is recognised; `--passwd value` is not.
+- A card number written as a JSON number, not as text, is not hidden.
+- A cookie header line that ends in a bare word such as `Bearer` hides the next
+  line too. If that line was `kind: Secret`, the values after it are not
+  recognised as secret values.
+
+These cases hide more than needed:
+
+- A URL with a port inside compact JSON, followed later by an email address,
+  can hide the fields between them.
+- A cookie header line with other text in it is hidden as a whole.
+
 ## Repository layout
 
 ```text
@@ -346,9 +375,9 @@ support_engineer_toolkit/logs/
   parsers/          RFC 5424, RFC 3164, JSONL, access, detection
   pipeline.py       streaming ingest, finalization, serialization
   cli.py            ingest and demo commands
-tests/              936 regression tests
+tests/              regression tests
 fixtures/           documented synthetic inputs
-docs/               interoperability contract and acceptance evidence
+docs/               interoperability contract and release notes
 ```
 
 ## License

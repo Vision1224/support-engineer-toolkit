@@ -1,7 +1,7 @@
 # Synthetic fixtures
 
-These fixtures are synthetic inputs created for assignment OH15. They contain
-no production, customer, or personal data.
+These fixtures are synthetic inputs. They contain no production, customer, or
+personal data.
 
 Safety markers used throughout:
 
