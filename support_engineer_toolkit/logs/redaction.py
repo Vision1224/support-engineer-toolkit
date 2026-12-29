@@ -2291,13 +2291,13 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     return found
 
 
-def _net_use_commands(body: str) -> list[re.Match[str]]:
+def _net_use_commands(body: str, found: list[re.Match[str]]) -> list[re.Match[str]]:
     """Every ``net use`` that is not part of a quoted share name."""
     commands: list[re.Match[str]] = []
     quotes = 0
     opening = -1
     seen = 0
-    for command in _NET_USE_RE.finditer(body):
+    for command in found:
         # Only look at the text since the last match, to stay linear.
         quotes += body.count('"', seen, command.start())
         last = body.rfind('"', seen, command.start())
@@ -2309,9 +2309,7 @@ def _net_use_commands(body: str) -> list[re.Match[str]]:
     return commands
 
 
-def _redact_net_use(body: str) -> str:
-    """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
-    commands = _net_use_commands(body)
+def _net_use_spans(body: str, commands: list[re.Match[str]]) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for number, command in enumerate(commands):
         limit = commands[number + 1].start() if number + 1 < len(commands) else len(body)
@@ -2321,10 +2319,28 @@ def _redact_net_use(body: str) -> str:
                 break
             words.append(word)
         spans.extend(secret.span() for secret in _net_use_secrets(words))
+    return spans
+
+
+def _redact_net_use(body: str) -> str:
+    """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
+    commands = list(_NET_USE_RE.finditer(body))
+    spans = _net_use_spans(body, commands)
+    unquoted = _net_use_commands(body, commands)
+    if len(unquoted) < len(commands):
+        # Quotes cannot be trusted to tell a share name from a command, so both
+        # readings are hidden: the second never replaces the first.
+        spans += _net_use_spans(body, unquoted)
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
     # Join once: rebuilding the line for every password is quadratic.
     pieces: list[str] = []
     cursor = 0
-    for start, end in sorted(spans):
+    for start, end in merged:
         pieces += (body[cursor:start], _placeholder("command_password"))
         cursor = end
     pieces.append(body[cursor:])
