@@ -58,8 +58,12 @@ _XML_NAME_ATTR_RE = re.compile(
     r"""\b(?:key|name)\s*=\s*(["'])([^"'\r\n]{1,100})\1""", re.IGNORECASE
 )
 _XML_VALUE_ATTR_RE = re.compile(
-    r"""(\bvalue\s*=\s*(["']))(?!\[REDACTED:)(?:(?!\2)[^\r\n])+""", re.IGNORECASE
+    r"""(\bvalue\s*=\s*(["']))(?!\[REDACTED:[a-z0-9_]+\]\2)(?:(?!\2)[^\r\n])+""", re.IGNORECASE
 )
+# A word that is nothing but a placeholder, so there is no secret left in it.
+_WHOLE_PLACEHOLDER_RE = re.compile(r"""["']?\[REDACTED:[a-z0-9_]+\][.,;:)\]}"']*""")
+# How many records an unclosed ``<add key="Password"`` tag is followed for.
+_XML_OPEN_TAG_LINES = 5
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 # Field names that say the value is a social security number, with or without
@@ -576,6 +580,7 @@ class _State:
     private_end_label: str = ""
     putty_lines_remaining: int = 0
     putty_active: bool = False
+    xml_secret_lines: int = 0
 
 
 RedactionState = _State
@@ -2268,13 +2273,15 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     found = []
     # The second word, unless it is visibly the share or a switch.
     if len(words) > 1 and not (
-        _names_share(words[1][0]) or words[1][0].startswith(("/", "-", PLACEHOLDER_PREFIX))
+        _names_share(words[1][0])
+        or words[1][0].startswith(("/", "-"))
+        or _WHOLE_PLACEHOLDER_RE.fullmatch(words[1][0])
     ):
         found.append(words[1])
     for index, word in enumerate(words):
         if _names_share(word[0]):
             for later in words[index + 1 :]:
-                if later[0].startswith(PLACEHOLDER_PREFIX):
+                if _WHOLE_PLACEHOLDER_RE.fullmatch(later[0]):
                     break  # already hidden: the words after it are not passwords
                 if later[0] != "*" and not later[0].startswith("/"):
                     if later not in found:
@@ -2284,9 +2291,27 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     return found
 
 
+def _net_use_commands(body: str) -> list[re.Match[str]]:
+    """Every ``net use`` that is not part of a quoted share name."""
+    commands: list[re.Match[str]] = []
+    quotes = 0
+    opening = -1
+    seen = 0
+    for command in _NET_USE_RE.finditer(body):
+        # Only look at the text since the last match, to stay linear.
+        quotes += body.count('"', seen, command.start())
+        last = body.rfind('"', seen, command.start())
+        opening = opening if last < 0 else last
+        seen = command.start()
+        if commands and quotes % 2 and _names_share(body[opening + 1 : opening + 3]):
+            continue
+        commands.append(command)
+    return commands
+
+
 def _redact_net_use(body: str) -> str:
     """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
-    commands = list(_NET_USE_RE.finditer(body))
+    commands = _net_use_commands(body)
     spans: list[tuple[int, int]] = []
     for number, command in enumerate(commands):
         limit = commands[number + 1].start() if number + 1 < len(commands) else len(body)
@@ -2309,10 +2334,32 @@ def _redact_net_use(body: str) -> str:
 def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
     """``<add key="Password" value="..."/>``, in either order and either quote."""
     tag = match[0]
-    name = _XML_NAME_ATTR_RE.search(tag)
-    if name is None or not is_sensitive_key(name[2]):
+    if not _names_secret(tag):
         return tag
-    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), tag)
+    return _hide_xml_values(tag)
+
+
+def _names_secret(tag: str) -> bool:
+    return any(is_sensitive_key(name[2]) for name in _XML_NAME_ATTR_RE.finditer(tag))
+
+
+def _hide_xml_values(text: str) -> str:
+    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), text)
+
+
+def _follow_open_xml_tag(line: str, state: _State) -> str:
+    """Hide the value of a secret tag that goes on into later records."""
+    if state.xml_secret_lines:
+        line = _hide_xml_values(line)
+        state.xml_secret_lines = 0 if ">" in line else state.xml_secret_lines - 1
+    start = line.rfind("<")
+    if start < 0 or not line[start + 1 : start + 2].isalpha():
+        return line
+    tail = line[start:]
+    if _XML_TAG_RE.match(tail) or not _names_secret(tail):
+        return line
+    state.xml_secret_lines = _XML_OPEN_TAG_LINES
+    return line[:start] + _hide_xml_values(tail)
 
 
 def _redact_xml_elements(text: str) -> str:
@@ -2504,8 +2551,13 @@ def redact_text(
         return text
     active = state if state is not None else RedactionState()
     text = _redact_private_blocks(text, active)
+    if "\n" in text:
+        # A tag may name its secret on one line and give it on another.
+        text = _XML_TAG_RE.sub(_redact_xml_attribute_tag, text)
     lines = text.splitlines(keepends=True)
-    return "".join(_scan_line(line, active) for line in lines)
+    return "".join(
+        _follow_open_xml_tag(_scan_line(line, active), active) for line in lines
+    )
 
 
 def _is_numeric_card(value: float) -> bool:

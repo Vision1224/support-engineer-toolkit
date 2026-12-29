@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from support_engineer_toolkit.logs.redaction import redact_text
+from support_engineer_toolkit.logs.redaction import RedactionState, redact_text
 
 FILL = "q7Zr2LmX9vKt4BnC8wHy3DfG6sJp1RaE"  # made up
 PASSWORD = "Fake" + "Pass9x7"
@@ -97,3 +97,37 @@ def test_many_commands_on_one_line_stay_linear() -> None:
 
     small = min(cost(4000) for _ in range(3))
     assert cost(32000) < small * 24 + 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        rf"net use \\srv\share [REDACTED:command_password]{PASSWORD}",
+        rf"net use Z: [REDACTED:x]{PASSWORD}",
+        rf'net use "\\fs01\net use docs" {PASSWORD}',
+        rf'net use Z: "\\fs01\a net use b" {PASSWORD} /user:bob',
+        rf'cmd /c "net use \\fs01\share {PASSWORD}"',
+        f'<add key="Password" value="[REDACTED:x]{PASSWORD}"/>',
+        f'<add name="label" key="Password" value="{PASSWORD}"/>',
+        f'<add key="Password" name="label" value="{PASSWORD}"/>',
+        f'<add key="Password"\n     value="{PASSWORD}"/>',
+        f'<add value="{PASSWORD}"\n     key="Password"/>',
+        f'<add key="Password" value="{PASSWORD}"\n />',
+    ],
+)
+def test_review_findings_are_hidden(line: str) -> None:
+    once = redact_text(line)
+    assert PASSWORD not in once
+    assert redact_text(once) == once
+
+
+def test_quoted_password_is_hidden_whole() -> None:
+    assert "two" not in redact_text(rf'net use \\fs01\share "{PASSWORD} two"')
+
+
+def test_tag_split_across_records_is_hidden() -> None:
+    state = RedactionState()
+    redact_text('<add key="Password"\n', state=state)
+    assert PASSWORD not in redact_text(f'  value="{PASSWORD}"/>\n', state=state)
+    theme = '<add key="Theme" value="dark"/>'
+    assert redact_text(theme, state=state) == theme
