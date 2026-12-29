@@ -43,6 +43,19 @@ _SLACK_WEBHOOK_RE = re.compile(
 )
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
+# Field names that say the value is a social security number, with or without
+# dashes. ``ssn`` must be its own word, so that ``issn`` or ``process_n`` are not
+# caught. "Social security" cannot be mistaken, so it may follow other letters.
+_SSN_KEY_RE = re.compile(
+    r"(?:(?<![a-z0-9])ssn(?:_?(?:number|no|num))?|"
+    r"social_?security(?:_?(?:number|no|num))?)s?$"
+)
+# The same word at a camelCase boundary, as in ``userSSN``.
+_CAMEL_SSN_RE = re.compile(r"[a-z0-9](?:SSN|Ssn)(?:Number|Num|No)?s?$")
+# Yes/no names such as ``has_ssn`` and ``isSocialSecurity`` hold no number.
+_SSN_FLAG_RE = re.compile(r"(?:has|is)_?(?:ssn|social)")
+# Answers to a yes/no question, none of which can be a social security number.
+_YES_NO = frozenset({"yes", "no", "true", "false", "0", "1"})
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -363,6 +376,9 @@ def is_sensitive_key(key: str) -> bool:
     if normalized in _SENSITIVE_KEYS:
         return True
     compact = normalized.replace("_", "")
+    named_ssn = _SSN_KEY_RE.search(normalized) or _CAMEL_SSN_RE.search(key)
+    if named_ssn and not _SSN_FLAG_RE.match(normalized):
+        return True
     if any(
         token in compact
         for token in (
@@ -423,6 +439,10 @@ def _small_number(value: str) -> bool:
     }
 
 
+def _names_ssn(key: str) -> bool:
+    return bool(_SSN_KEY_RE.search(_decode_key(key)) or _CAMEL_SSN_RE.search(key))
+
+
 def _ordinary_value(key: str, value: str) -> bool:
     normalized = _decode_key(key)
     text = value.strip().strip("'\"")
@@ -430,6 +450,8 @@ def _ordinary_value(key: str, value: str) -> bool:
     if not text or PLACEHOLDER_PREFIX in text:
         return True
     if lower in _STATUS_VALUES:
+        return True
+    if lower.rstrip(",;") in _YES_NO and _names_ssn(key):
         return True
     if lower.startswith(_ORDINARY_PREFIXES):
         return True
@@ -2286,8 +2308,10 @@ def _redact_xml_elements(text: str) -> str:
             index = tag_end + 1
             continue
         close = positions[close_index]
+        content = text[tag_end + 1 : close] if close - tag_end <= 8 else ""
+        answer = content.strip().lower() in _YES_NO and _names_ssn(name)
         out.append(text[start : tag_end + 1])
-        out.append(_placeholder("secret"))
+        out.append(content if answer else _placeholder("secret"))
         out.append(text[close : close + len(close_tag)])
         index = close + len(close_tag)
     return "".join(out)
@@ -2423,6 +2447,18 @@ def redact_text(
     return "".join(_scan_line(line, active) for line in lines)
 
 
+def _is_numeric_card(value: float) -> bool:
+    """Whether a number, as opposed to text, is a payment card number.
+
+    Cards start with 2 to 6. Millisecond and nanosecond timestamps start with 1,
+    and some of them pass the checksum, so they are not taken for cards.
+    """
+    if not 10**12 <= value < 10**19 or value != int(value):
+        return False
+    digits = str(int(value))
+    return digits[0] in "23456" and _luhn(digits)
+
+
 def redact_value(value: Any, *, max_depth: int = 32) -> Any:
     """Recursively redact a JSON-compatible value."""
     if max_depth <= 0:
@@ -2451,7 +2487,10 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
                     candidate = f"{base_key} [{suffix}]"
                 emitted_key = candidate
                 next_suffix[base_key] = suffix + 1
-            if normalized in {"cookie", "set_cookie"}:
+            if _names_ssn(text_key) and str(item).strip().lower() in _YES_NO:
+                # A yes/no answer such as ``userHasSSN`` holds no number.
+                cleaned[emitted_key] = item
+            elif normalized in {"cookie", "set_cookie"}:
                 cleaned[emitted_key] = _redact_cookie_value(str(item))
             elif normalized == "remote_user" and isinstance(item, str):
                 cleaned[emitted_key] = _redact_remote_user(item)
@@ -2467,9 +2506,11 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
             return "NaN" if math.isnan(value) else (
                 "Infinity" if value > 0 else "-Infinity"
             )
+        return _placeholder("payment_card") if _is_numeric_card(value) else value
+    if value is None or isinstance(value, bool):
         return value
-    if value is None or isinstance(value, (bool, int)):
-        return value
+    if isinstance(value, int):
+        return _placeholder("payment_card") if _is_numeric_card(value) else value
     return redact_text(str(value))
 
 
