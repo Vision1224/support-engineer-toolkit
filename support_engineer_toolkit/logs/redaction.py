@@ -2272,6 +2272,13 @@ def _names_share(word: str) -> bool:
     return word.lstrip("\"'").startswith(("\\\\", "//", "%", "$"))
 
 
+def _is_hidden(word: re.Match[str]) -> bool:
+    """A placeholder with no more of the password attached behind it."""
+    return bool(_WHOLE_PLACEHOLDER_RE.fullmatch(word[0])) and (
+        _with_attached_tail(word.string, *word.span())[1] == word.end()
+    )
+
+
 def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     """The words after one ``net use`` that may be its password."""
     found = []
@@ -2279,13 +2286,13 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     if len(words) > 1 and not (
         _names_share(words[1][0])
         or words[1][0].startswith(("/", "-"))
-        or _WHOLE_PLACEHOLDER_RE.fullmatch(words[1][0])
+        or _is_hidden(words[1])
     ):
         found.append(words[1])
     for index, word in enumerate(words):
         if _names_share(word[0]):
             for later in words[index + 1 :]:
-                if _WHOLE_PLACEHOLDER_RE.fullmatch(later[0]):
+                if _is_hidden(later):
                     break  # already hidden: the words after it are not passwords
                 if later[0] != "*" and not later[0].startswith("/"):
                     if later not in found:

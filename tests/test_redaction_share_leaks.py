@@ -145,6 +145,8 @@ def test_quoted_password_is_hidden_whole() -> None:
         rf"net use \\\\srv\\share&curl -u svc:{PASSWORD} https://example.com",
         rf"net use \\\\srv\\share&sshpass -p {PASSWORD} ssh host",
         rf"net use \\\\srv\\share &docker login -p {PASSWORD}",
+        rf"net use \\\\srv\\share alice@example.com|{PASSWORD}",
+        rf"net use Z: \\\\srv\\share alice@example.com&&{PASSWORD}",
         f'<meta-data android:name="api_key" android:value="{PASSWORD}"/>',
         f'<add x:Key="Password" Value="{PASSWORD}"/>',
         f'<property name="password" default-value="{PASSWORD}"/>',
