@@ -407,15 +407,7 @@ def test_rfc5424_rejects_unsupported_versions(parse_one, version):
     assert excinfo.value.code == "unsupported_version"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "RFC 5424 allows a three-digit version, but RFC5424_RE only captures "
-        "one or two digits, so version 100 is rejected as unparseable instead "
-        "of unsupported_version"
-    ),
-)
-def test_rfc5424_three_digit_version_is_unparseable(parse_one):
+def test_rfc5424_three_digit_version_is_reported_as_unsupported(parse_one):
     with pytest.raises(ParseError) as excinfo:
         parse_one("rfc5424", rfc5424(version=100))
     assert excinfo.value.code == "unsupported_version"
