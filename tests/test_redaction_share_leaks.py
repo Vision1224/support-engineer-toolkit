@@ -38,6 +38,7 @@ HUGGINGFACE = "hf" + "_" + FILL + "ab"
         (f'<add value="ab>{PASSWORD}" key="Password"/>', PASSWORD),
         (rf"net use \\fs01\share Tom's{PASSWORD}", PASSWORD),
         (rf"net use Z: \\fs01\share Pa'ss{PASSWORD} /user:bob", PASSWORD),
+        (rf"Running 'net use \\fs01\Tom's {PASSWORD}' failed", PASSWORD),
         (f'<add key="ApiSecret" value="{PASSWORD}" />', PASSWORD),
         (f"<add value='{PASSWORD}' key='Password'/>", PASSWORD),
     ],

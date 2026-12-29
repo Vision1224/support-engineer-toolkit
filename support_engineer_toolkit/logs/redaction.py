@@ -43,9 +43,9 @@ _SLACK_WEBHOOK_RE = re.compile(
 )
 _NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
 # A word, keeping quoted parts together, as in ``/user:"corp\\my user"``. A
-# single quote groups only when it closes at the end of a word, so that an
-# apostrophe inside a password does not split it.
-_SHELL_WORD_RE = re.compile(r"""(?:'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|[^ \t\r\n"])+""")
+# single quote groups only when it opens at the start of a word (or after ``:``)
+# and closes at the end of one, so that apostrophes split or join nothing.
+_SHELL_WORD_RE = re.compile(r"""(?:(?<![^ \t\r\n:])'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|[^ \t\r\n"])+""")
 _SHELL_SEPARATORS = frozenset(
     {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
 )
