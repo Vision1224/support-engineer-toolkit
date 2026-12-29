@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- RFC 5424 syslog lines whose version has a leading zero, such as `001`, are no
+  longer read as version 1.
+
 ## 0.1.0 - 2026-12-28
 
 First version of `set-logs`.
