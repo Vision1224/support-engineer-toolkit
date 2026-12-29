@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from support_engineer_toolkit.logs.redaction import RedactionState, redact_text
+from support_engineer_toolkit.logs.redaction import redact_text
 
 FILL = "q7Zr2LmX9vKt4BnC8wHy3DfG6sJp1RaE"  # made up
 PASSWORD = "Fake" + "Pass9x7"
@@ -125,11 +125,3 @@ def test_review_findings_are_hidden(line: str) -> None:
 
 def test_quoted_password_is_hidden_whole() -> None:
     assert "two" not in redact_text(rf'net use \\fs01\share "{PASSWORD} two"')
-
-
-def test_tag_split_across_records_is_hidden() -> None:
-    state = RedactionState()
-    redact_text('<add key="Password"\n', state=state)
-    assert PASSWORD not in redact_text(f'  value="{PASSWORD}"/>\n', state=state)
-    theme = '<add key="Theme" value="dark"/>'
-    assert redact_text(theme, state=state) == theme

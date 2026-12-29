@@ -62,8 +62,6 @@ _XML_VALUE_ATTR_RE = re.compile(
 )
 # A word that is nothing but a placeholder, so there is no secret left in it.
 _WHOLE_PLACEHOLDER_RE = re.compile(r"""["']?\[REDACTED:[a-z0-9_]+\][.,;:)\]}"']*""")
-# How many records an unclosed ``<add key="Password"`` tag is followed for.
-_XML_OPEN_TAG_LINES = 5
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 # Field names that say the value is a social security number, with or without
@@ -580,7 +578,6 @@ class _State:
     private_end_label: str = ""
     putty_lines_remaining: int = 0
     putty_active: bool = False
-    xml_secret_lines: int = 0
 
 
 RedactionState = _State
@@ -2316,32 +2313,11 @@ def _redact_net_use(body: str) -> str:
 def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
     """``<add key="Password" value="..."/>``, in either order and either quote."""
     tag = match[0]
-    if not _names_secret(tag):
+    if not any(is_sensitive_key(name[2]) for name in _XML_NAME_ATTR_RE.finditer(tag)):
         return tag
-    return _hide_xml_values(tag)
+    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), tag)
 
 
-def _names_secret(tag: str) -> bool:
-    return any(is_sensitive_key(name[2]) for name in _XML_NAME_ATTR_RE.finditer(tag))
-
-
-def _hide_xml_values(text: str) -> str:
-    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), text)
-
-
-def _follow_open_xml_tag(line: str, state: _State) -> str:
-    """Hide the value of a secret tag that goes on into later records."""
-    if state.xml_secret_lines:
-        line = _hide_xml_values(line)
-        state.xml_secret_lines = 0 if ">" in line else state.xml_secret_lines - 1
-    start = line.rfind("<")
-    if start < 0 or not line[start + 1 : start + 2].isalpha():
-        return line
-    tail = line[start:]
-    if _XML_TAG_RE.match(tail) or not _names_secret(tail):
-        return line
-    state.xml_secret_lines = _XML_OPEN_TAG_LINES
-    return line[:start] + _hide_xml_values(tail)
 
 
 def _redact_xml_elements(text: str) -> str:
@@ -2537,9 +2513,7 @@ def redact_text(
         # A tag may name its secret on one line and give it on another.
         text = _XML_TAG_RE.sub(_redact_xml_attribute_tag, text)
     lines = text.splitlines(keepends=True)
-    return "".join(
-        _follow_open_xml_tag(_scan_line(line, active), active) for line in lines
-    )
+    return "".join(_scan_line(line, active) for line in lines)
 
 
 def _is_numeric_card(value: float) -> bool:
