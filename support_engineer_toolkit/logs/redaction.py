@@ -41,6 +41,32 @@ _AWS_KEY_ID_RE = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-
 _SLACK_WEBHOOK_RE = re.compile(
     r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
 )
+_NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
+# A word, keeping quoted parts together, as in ``/user:"corp\\my user"``. A
+# single quote groups only when it opens at the start of a word (or after ``:``)
+# and closes at the end of one, so that apostrophes split or join nothing.
+# An unquoted ``|`` or ``&&`` ends a word even with no space around it.
+_SHELL_WORD_RE = re.compile(
+    r"""(?:(?<![^ \t\r\n:])'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|(?<!&)&(?!&)|[^ \t\r\n"|&])+"""
+)
+_SHELL_CHAINS = ("|", "&&")
+# Text attached to a password by ``|`` or ``&&``. It may be the rest of it.
+_ATTACHED_TAIL_RE = re.compile(r"""(?:\^?\||&&)+((?:"[^"\r\n]*"?|[^ \t\r\n"|&])+)""")
+_SHELL_SEPARATORS = frozenset(
+    {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
+)
+# Quoted attribute values may hold ``>``. No part of a tag may hold ``<``, so an
+# unclosed tag is not rescanned at every character.
+_XML_TAG_RE = re.compile(
+    r"""<[A-Za-z](?:[^<>"']|"[^"<\r\n]*"|'[^'<\r\n]*'){0,2000}>"""
+)
+_NAME_PART_RE = re.compile(r"[:.-]")
+# One quoted attribute. Matching them in turn skips text inside other values.
+_XML_ATTR_RE = re.compile(
+    r"""(?<![\w:.-])([\w:.-]+)(\s*=\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')"""
+)
+# A word that is nothing but a placeholder, so there is no secret left in it.
+_WHOLE_PLACEHOLDER_RE = re.compile(r"""["']?\[REDACTED:[a-z0-9_]+\][.,;:)\]}"']*""")
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 # Field names that say the value is a social security number, with or without
@@ -270,7 +296,6 @@ _COMMANDS = (
     "curl",
     "wget",
     "htpasswd",
-    "net use",
     "convertto-securestring",
     "openssl",
     "kubectl",
@@ -327,6 +352,8 @@ _ENV_COMMANDS = frozenset(
         "wget",
     }
 )
+# Names that start a new command after ``|`` or ``&&``.
+_CHAINED_COMMANDS = _ENV_COMMANDS | {name.split()[0] for name in _COMMANDS} | {"net"}
 _DIGITS = "0123456789"
 _HEX = "0123456789abcdefABCDEF"
 def _placeholder(kind: str) -> str:
@@ -1047,6 +1074,8 @@ def _redact_known_tokens(body: str) -> str:
         "sk-proj-",
         "sk-",
         "npm_",
+        "SG.",
+        "hf_",
         "eyJ",
         "Basic",
         "Bearer",
@@ -1065,7 +1094,7 @@ def _redact_known_tokens(body: str) -> str:
             out.append(char)
             index += 1
             continue
-        if char not in "AaGgXxSsNnEeBb":
+        if char not in "AaGgXxSsNnEeBbHh":
             end = index
             while end < len(body) and (
                 body[end].isalnum() or body[end] in "_+/=-."
@@ -1120,6 +1149,10 @@ def _redact_known_tokens(body: str) -> str:
             and len(token) >= 20
         ):
             replacement = _placeholder("openai_key")
+        elif token.startswith("SG.") and token.count(".") == 2 and len(token) >= 50:
+            replacement = _placeholder("sendgrid_key")
+        elif token.startswith("hf_") and len(token) >= 33 and token[3:].isalnum():
+            replacement = _placeholder("huggingface_token")
         elif token.startswith("npm_") and len(token) >= 20:
             replacement = _placeholder("npm_token")
         elif token.startswith("eyJ") and token.count(".") == 2 and len(token) >= 24:
@@ -1270,25 +1303,6 @@ def _htpasswd(body: str, start: int) -> str:
     if len(parts) >= 3:
         begin, end = parts[2]
         body = f"{body[:begin]}{_placeholder('command_password')}{body[end:]}"
-    return body
-
-
-def _net_use(body: str, start: int) -> str:
-    cursor = start + len("net use")
-    parts: list[tuple[int, int]] = []
-    while cursor < len(body) and len(parts) < 2:
-        while cursor < len(body) and body[cursor] in " \t":
-            cursor += 1
-        begin = cursor
-        while cursor < len(body) and body[cursor] not in " \t\r\n":
-            cursor += 1
-        if begin < cursor:
-            parts.append((begin, cursor))
-    if len(parts) == 2:
-        begin, end = parts[1]
-        value = body[begin:end]
-        if not value.startswith(("/", "-")):
-            body = f"{body[:begin]}{_placeholder('command_password')}{body[end:]}"
     return body
 
 
@@ -1445,8 +1459,6 @@ def _redact_commands(body: str) -> str:
             segment = _command_flag_value(segment, 0, ("-p",), ordinary_ok=False)
         elif command == "htpasswd":
             segment = _htpasswd(segment, 0)
-        elif command == "net use":
-            segment = _net_use(segment, 0)
         elif command == "convertto-securestring":
             segment = _convert_secure(segment, 0)
         elif command == "openssl":
@@ -2256,6 +2268,103 @@ def _redact_simple_pii(body: str) -> str:
     output.append(body[position:])
     return "".join(output)
 
+def _names_share(word: str) -> bool:
+    return word.lstrip("\"'").startswith(("\\\\", "//", "%", "$"))
+
+
+def _is_hidden(word: re.Match[str]) -> bool:
+    """A placeholder with no more of the password attached behind it."""
+    return bool(_WHOLE_PLACEHOLDER_RE.fullmatch(word[0])) and (
+        _with_attached_tail(word.string, *word.span())[1] == word.end()
+    )
+
+
+def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
+    """The words after one ``net use`` that may be its password."""
+    found = []
+    # The second word, unless it is visibly the share or a switch.
+    if len(words) > 1 and not (
+        _names_share(words[1][0])
+        or words[1][0].startswith(("/", "-"))
+        or _is_hidden(words[1])
+    ):
+        found.append(words[1])
+    for index, word in enumerate(words):
+        if _names_share(word[0]):
+            for later in words[index + 1 :]:
+                if _is_hidden(later):
+                    break  # already hidden: the words after it are not passwords
+                if later[0] != "*" and not later[0].startswith("/"):
+                    if later not in found:
+                        found.append(later)
+                    break
+            break
+    return found
+
+
+def _with_attached_tail(body: str, start: int, end: int) -> tuple[int, int]:
+    """Widen a password over ``|`` or ``&&`` text, unless that runs a command."""
+    while tail := _ATTACHED_TAIL_RE.match(body, end):
+        name = tail[1].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        if name in _CHAINED_COMMANDS:
+            break
+        end = tail.end()
+    return start, end
+
+
+def _redact_net_use(body: str) -> str:
+    """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
+    commands = list(_NET_USE_RE.finditer(body))
+    spans: list[tuple[int, int]] = []
+    for number, command in enumerate(commands):
+        limit = commands[number + 1].start() if number + 1 < len(commands) else len(body)
+        words: list[re.Match[str]] = []
+        end = command.end()
+        for word in _SHELL_WORD_RE.finditer(body, end, limit):
+            gap = body[end : word.start()]
+            if word[0] in _SHELL_SEPARATORS or any(chain in gap for chain in _SHELL_CHAINS):
+                break
+            words.append(word)
+            end = word.end()
+        spans.extend(
+            _with_attached_tail(body, *secret.span()) for secret in _net_use_secrets(words)
+        )
+    # Join once: rebuilding the line for every password is quadratic.
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in sorted(spans):
+        pieces += (body[cursor:start], _placeholder("command_password"))
+        cursor = end
+    pieces.append(body[cursor:])
+    return "".join(pieces)
+
+
+def _local_name(attr: re.Match[str]) -> str:
+    """``android:name`` is a name, and ``default-value`` a value."""
+    return _NAME_PART_RE.split(attr[1])[-1].lower()
+
+
+def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
+    """``<add key="Password" value="..."/>``, in either order and either quote."""
+    tag = match[0]
+    if not any(
+        _local_name(attr) in ("key", "name")
+        and len(value := attr[3] if attr[3] is not None else attr[4]) <= 100
+        and is_sensitive_key(value)
+        for attr in _XML_ATTR_RE.finditer(tag)
+    ):
+        return tag
+    return _XML_ATTR_RE.sub(_hide_xml_value, tag)
+
+
+def _hide_xml_value(attr: re.Match[str]) -> str:
+    quote = '"' if attr[3] is not None else "'"
+    value = attr[3] if attr[3] is not None else attr[4]
+    if _local_name(attr) != "value" or not value or _WHOLE_PLACEHOLDER_RE.fullmatch(value):
+        return attr[0]
+    return f"{attr[1]}{attr[2]}{quote}{_placeholder('secret')}{quote}"
+
+
 def _redact_xml_elements(text: str) -> str:
     lower = text.lower()
     if "</" not in lower:
@@ -2412,6 +2521,7 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_urls(body)
     body = _redact_commands(body)
     body = _redact_xml_elements(body)
+    body = _XML_TAG_RE.sub(_redact_xml_attribute_tag, body)
     body = _redact_password_flags(body)
     body = _redact_named_value_pairs(body)
     if body.lstrip().startswith(('{\\"', '[\\"')):
@@ -2426,6 +2536,9 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_known_tokens(body)
     body = _redact_slack_webhooks(body)
     body = _redact_simple_pii(body)
+    # After the scanners above: hiding a word first could take away the command
+    # or flag they look for.
+    body = _redact_net_use(body)
     # Last, so that whole secrets and addresses are never split first.
     body = _AWS_KEY_ID_RE.sub(_placeholder("aws_access_key_id"), body)
     return f"{body}{newline}"
@@ -2443,6 +2556,9 @@ def redact_text(
         return text
     active = state if state is not None else RedactionState()
     text = _redact_private_blocks(text, active)
+    if "\n" in text:
+        # A tag may name its secret on one line and give it on another.
+        text = _XML_TAG_RE.sub(_redact_xml_attribute_tag, text)
     lines = text.splitlines(keepends=True)
     return "".join(_scan_line(line, active) for line in lines)
 
