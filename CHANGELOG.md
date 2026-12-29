@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- SendGrid keys, Hugging Face tokens, `net use` passwords and XML
+  `key`/`value` secrets are now redacted. With a drive letter, `net use` used to
+  hide the share path and leave the password.
+
 ## 0.1.0 - 2026-12-28
 
 First version of `set-logs`.

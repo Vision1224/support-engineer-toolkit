@@ -41,6 +41,16 @@ _AWS_KEY_ID_RE = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-
 _SLACK_WEBHOOK_RE = re.compile(
     r"""(hooks\.slack\.com/(?:services|workflows)/)[^ \t\r\n"'<>]*""", re.IGNORECASE
 )
+_NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
+_SHELL_WORD_RE = re.compile(r'"[^"\r\n]*"|[^ \t\r\n]+')
+# The length limit keeps an unclosed tag from being rescanned at every character.
+_XML_TAG_RE = re.compile(r"<[A-Za-z][^<>]{0,2000}>")
+_XML_NAME_ATTR_RE = re.compile(
+    r"""\b(?:key|name)\s*=\s*(["'])([^"'\r\n]{1,100})\1""", re.IGNORECASE
+)
+_XML_VALUE_ATTR_RE = re.compile(
+    r"""(\bvalue\s*=\s*["'])(?!\[REDACTED:)[^"'\r\n]+""", re.IGNORECASE
+)
 # A flow mapping line, possibly behind YAML anchors or tags.
 _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 # Field names that say the value is a social security number, with or without
@@ -270,7 +280,6 @@ _COMMANDS = (
     "curl",
     "wget",
     "htpasswd",
-    "net use",
     "convertto-securestring",
     "openssl",
     "kubectl",
@@ -1047,6 +1056,8 @@ def _redact_known_tokens(body: str) -> str:
         "sk-proj-",
         "sk-",
         "npm_",
+        "SG.",
+        "hf_",
         "eyJ",
         "Basic",
         "Bearer",
@@ -1065,7 +1076,7 @@ def _redact_known_tokens(body: str) -> str:
             out.append(char)
             index += 1
             continue
-        if char not in "AaGgXxSsNnEeBb":
+        if char not in "AaGgXxSsNnEeBbHh":
             end = index
             while end < len(body) and (
                 body[end].isalnum() or body[end] in "_+/=-."
@@ -1120,6 +1131,10 @@ def _redact_known_tokens(body: str) -> str:
             and len(token) >= 20
         ):
             replacement = _placeholder("openai_key")
+        elif token.startswith("SG.") and token.count(".") == 2 and len(token) >= 50:
+            replacement = _placeholder("sendgrid_key")
+        elif token.startswith("hf_") and len(token) >= 33 and token[3:].isalnum():
+            replacement = _placeholder("huggingface_token")
         elif token.startswith("npm_") and len(token) >= 20:
             replacement = _placeholder("npm_token")
         elif token.startswith("eyJ") and token.count(".") == 2 and len(token) >= 24:
@@ -1270,25 +1285,6 @@ def _htpasswd(body: str, start: int) -> str:
     if len(parts) >= 3:
         begin, end = parts[2]
         body = f"{body[:begin]}{_placeholder('command_password')}{body[end:]}"
-    return body
-
-
-def _net_use(body: str, start: int) -> str:
-    cursor = start + len("net use")
-    parts: list[tuple[int, int]] = []
-    while cursor < len(body) and len(parts) < 2:
-        while cursor < len(body) and body[cursor] in " \t":
-            cursor += 1
-        begin = cursor
-        while cursor < len(body) and body[cursor] not in " \t\r\n":
-            cursor += 1
-        if begin < cursor:
-            parts.append((begin, cursor))
-    if len(parts) == 2:
-        begin, end = parts[1]
-        value = body[begin:end]
-        if not value.startswith(("/", "-")):
-            body = f"{body[:begin]}{_placeholder('command_password')}{body[end:]}"
     return body
 
 
@@ -1445,8 +1441,6 @@ def _redact_commands(body: str) -> str:
             segment = _command_flag_value(segment, 0, ("-p",), ordinary_ok=False)
         elif command == "htpasswd":
             segment = _htpasswd(segment, 0)
-        elif command == "net use":
-            segment = _net_use(segment, 0)
         elif command == "convertto-securestring":
             segment = _convert_secure(segment, 0)
         elif command == "openssl":
@@ -2256,6 +2250,32 @@ def _redact_simple_pii(body: str) -> str:
     output.append(body[position:])
     return "".join(output)
 
+def _redact_net_use(body: str) -> str:
+    """``net use [drive] \\\\server\\share [password] [/switches]``."""
+    command = _NET_USE_RE.search(body)
+    if command is None:
+        return body
+    share_seen = False
+    for word in _SHELL_WORD_RE.finditer(body, command.end()):
+        value = word[0]
+        if not share_seen:
+            share_seen = value.lstrip('"').startswith("\\\\")
+        elif value.startswith(("&", "|", ";", ">")):
+            break
+        elif not value.startswith(("/", "*", PLACEHOLDER_PREFIX)):
+            return f"{body[:word.start()]}{_placeholder('command_password')}{body[word.end():]}"
+    return body
+
+
+def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
+    """``<add key="Password" value="..."/>``, in either order and either quote."""
+    tag = match[0]
+    name = _XML_NAME_ATTR_RE.search(tag)
+    if name is None or not is_sensitive_key(name[2]):
+        return tag
+    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), tag)
+
+
 def _redact_xml_elements(text: str) -> str:
     lower = text.lower()
     if "</" not in lower:
@@ -2410,8 +2430,10 @@ def _scan_line(line: str, state: _State) -> str:
     body = _redact_yaml_flow_named_pairs(body)
     body = _redact_sensitive_assignments(body)
     body = _redact_urls(body)
+    body = _redact_net_use(body)
     body = _redact_commands(body)
     body = _redact_xml_elements(body)
+    body = _XML_TAG_RE.sub(_redact_xml_attribute_tag, body)
     body = _redact_password_flags(body)
     body = _redact_named_value_pairs(body)
     if body.lstrip().startswith(('{\\"', '[\\"')):

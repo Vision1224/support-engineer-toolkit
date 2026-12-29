@@ -1,0 +1,59 @@
+"""Four shapes that reached the output unchanged, found by a cross-tool leak test."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from support_engineer_toolkit.logs.redaction import redact_text
+
+FILL = "q7Zr2LmX9vKt4BnC8wHy3DfG6sJp1RaE"  # made up
+PASSWORD = "Fake" + "Pass9x7"
+SENDGRID = "SG" + "." + FILL[:22] + "." + FILL + FILL[:11]
+HUGGINGFACE = "hf" + "_" + FILL + "ab"
+
+
+@pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        (f"mailer key {SENDGRID} rejected", SENDGRID),
+        (f"login with {HUGGINGFACE}.", HUGGINGFACE),
+        (rf"net use Z: \\fs01\share {PASSWORD} /user:corp\svc", PASSWORD),
+        (rf"net use \\fs01\share /user:bob {PASSWORD}", PASSWORD),
+        (rf'net use Z: "\\fs01\my share" {PASSWORD}', PASSWORD),
+        (rf'net use \\fs01\share "{PASSWORD} two"', PASSWORD),
+        (rf"net.exe  use \\fs01\share {PASSWORD}", PASSWORD),
+        (f'<add key="ApiSecret" value="{PASSWORD}" />', PASSWORD),
+        (f"<add value='{PASSWORD}' key='Password'/>", PASSWORD),
+    ],
+)
+def test_secret_is_hidden(line: str, secret: str) -> None:
+    assert secret not in redact_text(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"net use Z: \\fs01\share /user:corp\svc",
+        r"net use Z: \\fs01\share *",
+        r"net use \\fs01\share && echo done",
+        r"net use Z: /delete",
+        '<add key="Theme" value="dark" />',
+        "see hf_hub_download and SG.example in the docs",
+    ],
+)
+def test_ordinary_line_is_unchanged(line: str) -> None:
+    assert redact_text(line) == line
+
+
+def test_share_path_survives() -> None:
+    out = redact_text(rf"net use Z: \\fs01\share {PASSWORD}")
+    assert r"\\fs01\share" in out
+
+
+@pytest.mark.parametrize("unit", ["<a ", "<add key=", r"net use \\s ", "hf_", "SG."])
+def test_repeated_fragments_stay_fast(unit: str) -> None:
+    start = time.perf_counter()
+    redact_text(unit * 20000)
+    assert time.perf_counter() - start < 5
