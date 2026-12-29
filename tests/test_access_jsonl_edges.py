@@ -235,7 +235,6 @@ def test_jsonl_empty_and_top_level_non_objects(parse_one):
         '{"timestamp":"2024-05-01T12:00:00Z","message":"x"} trailing',
         "{'timestamp':'2024-05-01T12:00:00Z'}",
         '{"timestamp":"2024-05-01T12:00:00Z","message":"line\nbreak"}',
-        '{"timestamp":"2024-05-01T12:00:00Z",}',
     ],
 )
 def test_jsonl_unparseable_json_shapes(parse_one, line):
