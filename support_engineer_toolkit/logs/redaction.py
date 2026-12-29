@@ -47,12 +47,15 @@ _ANCHORED_FLOW_RE = re.compile(r"\s*(?:[&!]\S*\s+)*\{")
 # dashes. ``ssn`` must be its own word, so that ``issn`` or ``process_n`` are not
 # caught. "Social security" cannot be mistaken, so it may follow other letters.
 _SSN_KEY_RE = re.compile(
-    r"(?:(?<![a-z0-9])ssn(?:_?(?:number|no))?|social_?security(?:_?(?:number|no|num))?)$"
+    r"(?:(?<![a-z0-9])ssn(?:_?(?:number|no|num))?|"
+    r"social_?security(?:_?(?:number|no|num))?)s?$"
 )
 # The same word at a camelCase boundary, as in ``userSSN``.
-_CAMEL_SSN_RE = re.compile(r"[a-z0-9](?:SSN|Ssn)(?:Number|No)?$")
+_CAMEL_SSN_RE = re.compile(r"[a-z0-9](?:SSN|Ssn)(?:Number|Num|No)?s?$")
 # Yes/no names such as ``has_ssn`` and ``isSocialSecurity`` hold no number.
 _SSN_FLAG_RE = re.compile(r"(?:has|is)_?(?:ssn|social)")
+# Answers to a yes/no question, none of which can be a social security number.
+_YES_NO = frozenset({"yes", "no", "true", "false", "0", "1"})
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -436,6 +439,10 @@ def _small_number(value: str) -> bool:
     }
 
 
+def _names_ssn(key: str) -> bool:
+    return bool(_SSN_KEY_RE.search(_decode_key(key)) or _CAMEL_SSN_RE.search(key))
+
+
 def _ordinary_value(key: str, value: str) -> bool:
     normalized = _decode_key(key)
     text = value.strip().strip("'\"")
@@ -443,6 +450,8 @@ def _ordinary_value(key: str, value: str) -> bool:
     if not text or PLACEHOLDER_PREFIX in text:
         return True
     if lower in _STATUS_VALUES:
+        return True
+    if lower.rstrip(",;") in _YES_NO and _names_ssn(key):
         return True
     if lower.startswith(_ORDINARY_PREFIXES):
         return True
@@ -2299,8 +2308,10 @@ def _redact_xml_elements(text: str) -> str:
             index = tag_end + 1
             continue
         close = positions[close_index]
+        content = text[tag_end + 1 : close] if close - tag_end <= 8 else ""
+        answer = content.strip().lower() in _YES_NO and _names_ssn(name)
         out.append(text[start : tag_end + 1])
-        out.append(_placeholder("secret"))
+        out.append(content if answer else _placeholder("secret"))
         out.append(text[close : close + len(close_tag)])
         index = close + len(close_tag)
     return "".join(out)
@@ -2476,9 +2487,7 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
                     candidate = f"{base_key} [{suffix}]"
                 emitted_key = candidate
                 next_suffix[base_key] = suffix + 1
-            if isinstance(item, bool) and (
-                _SSN_KEY_RE.search(normalized) or _CAMEL_SSN_RE.search(text_key)
-            ):
+            if _names_ssn(text_key) and str(item).strip().lower() in _YES_NO:
                 # A yes/no answer such as ``userHasSSN`` holds no number.
                 cleaned[emitted_key] = item
             elif normalized in {"cookie", "set_cookie"}:

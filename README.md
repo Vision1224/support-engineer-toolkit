@@ -354,7 +354,9 @@ Check output before you share it. These cases are known:
 - An unfamiliar `Authorization` scheme is not recognised, so the value in
   `Authorization: CustomScheme SECRET` stays.
 - A social security number written without dashes is hidden only when its field
-  name says what it is, such as `ssn` or `social_security`.
+  name says what it is, such as `ssn`, `ssn_num` or `social_security`. Other
+  spellings such as `userssn` or `ssn_value`, and the words in free text
+  (`social security number: 123456789`), are not recognised.
 - A cookie header line that ends in a bare word such as `Bearer` hides the next
   line too. If that line was `kind: Secret`, the values after it are not
   recognised as secret values.

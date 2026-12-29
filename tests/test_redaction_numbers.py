@@ -53,6 +53,12 @@ def test_other_numbers_are_left_alone(number):
         "employeeSocialSecurityNumber",
         "userSSN",
         "customerSsn",
+        "ssn_num",
+        "ssnNum",
+        "userSsnNum",
+        "ssns",
+        "userSSNs",
+        "ssn_numbers",
     ],
 )
 def test_field_named_for_a_social_security_number_is_hidden(name):
@@ -90,3 +96,27 @@ def test_names_that_only_look_alike_are_left_alone(name):
 @pytest.mark.parametrize("name", ["userHasSSN", "user_has_ssn", "needsSsn", "socialSecurity"])
 def test_yes_no_answers_are_not_hidden(name):
     assert redact_value({name: True}) == {name: True}
+
+
+_ANSWERS = ["yes", "no", "Yes", "true", "false", "1", "0"]
+
+
+@pytest.mark.parametrize(
+    "name", ["user_has_ssn", "requiresSSN", "collect_ssn", "ssn", "userHasSSNs"]
+)
+@pytest.mark.parametrize("answer", _ANSWERS)
+def test_yes_no_text_under_these_names_is_not_hidden(name, answer):
+    assert redact_value({name: answer}) == {name: answer}
+    for line in (
+        f"{name}={answer}",
+        f"{name}: {answer}",
+        f'{name}: "{answer}"',
+        json.dumps({name: answer}),
+        f"<{name}>{answer}</{name}>",
+    ):
+        assert redact_text(line) == line
+
+
+def test_list_of_social_security_numbers_is_hidden():
+    assert "123456789" not in str(redact_value({"ssns": ["123456789"]}))
+    assert "123456789" not in redact_text('{"ssns":["123456789"]}')
