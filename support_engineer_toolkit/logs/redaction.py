@@ -2363,8 +2363,9 @@ def _scan_line(line: str, state: _State) -> str:
     if header is not None:
         if _has_text_beside_cookies(body):
             # Which words are secret cannot be told apart here, so the whole
-            # value is hidden.
-            if body.rstrip().lower().endswith(
+            # value is hidden. Folding is judged on the redacted header, so
+            # that a hidden value does not swallow the next record.
+            if header.rstrip().lower().endswith(
                 ("bearer", "basic", "token", "digest", "negotiate", "ntlm")
             ):
                 state.folded_header = True

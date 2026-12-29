@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from support_engineer_toolkit.logs.cli import main
-from support_engineer_toolkit.logs.redaction import redact_text
+from support_engineer_toolkit.logs.redaction import RedactionState, redact_text
 
 _AWS = "AKIAIOSFODNN7EXAMPLE"
 _GITHUB = "ghp_" + "A" * 36
@@ -149,3 +149,9 @@ def test_address_containing_a_key_shaped_run_is_hidden_whole():
     cleaned = redact_text(f"Zq7SessionSecret@{_AWS}.Path=/")
     assert "Zq7SessionSecret" not in cleaned
     assert _AWS not in cleaned
+
+
+def test_a_hidden_cookie_value_does_not_swallow_the_next_record():
+    state = RedactionState()
+    redact_text("Cookie: session expired; grant=refresh_token", state=state)
+    assert redact_text("ordinary line", state=state) == "ordinary line"
