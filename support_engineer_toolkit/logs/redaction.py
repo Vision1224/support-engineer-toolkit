@@ -2274,7 +2274,9 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     for index, word in enumerate(words):
         if _names_share(word[0]):
             for later in words[index + 1 :]:
-                if later[0] != "*" and not later[0].startswith(("/", PLACEHOLDER_PREFIX)):
+                if later[0].startswith(PLACEHOLDER_PREFIX):
+                    break  # already hidden: the words after it are not passwords
+                if later[0] != "*" and not later[0].startswith("/"):
                     if later not in found:
                         found.append(later)
                     break
@@ -2294,9 +2296,14 @@ def _redact_net_use(body: str) -> str:
                 break
             words.append(word)
         spans.extend(secret.span() for secret in _net_use_secrets(words))
-    for start, end in sorted(spans, reverse=True):
-        body = f"{body[:start]}{_placeholder('command_password')}{body[end:]}"
-    return body
+    # Join once: rebuilding the line for every password is quadratic.
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in sorted(spans):
+        pieces += (body[cursor:start], _placeholder("command_password"))
+        cursor = end
+    pieces.append(body[cursor:])
+    return "".join(pieces)
 
 
 def _redact_xml_attribute_tag(match: re.Match[str]) -> str:

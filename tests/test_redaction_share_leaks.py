@@ -74,3 +74,26 @@ def test_repeated_fragments_stay_fast(unit: str) -> None:
     start = time.perf_counter()
     redact_text(unit * 20000)
     assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        rf"net use \\fs01\share {PASSWORD} failed with error 1326",
+        rf"net use Z: \\fs01\share {PASSWORD} /user:bob failed",
+    ],
+)
+def test_redacting_twice_changes_nothing_more(line: str) -> None:
+    once = redact_text(line)
+    assert redact_text(once) == once
+
+
+def test_many_commands_on_one_line_stay_linear() -> None:
+    def cost(count: int) -> float:
+        line = "net use \\\\s\\share hunter9 & " * count
+        start = time.perf_counter()
+        redact_text(line)
+        return time.perf_counter() - start
+
+    small = min(cost(4000) for _ in range(3))
+    assert cost(32000) < small * 24 + 1
