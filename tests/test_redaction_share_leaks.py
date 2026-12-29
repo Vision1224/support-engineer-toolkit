@@ -135,6 +135,13 @@ def test_quoted_password_is_hidden_whole() -> None:
         rf"net use \\srv\share &&docker login -u bob -p {PASSWORD}",
         rf"net use \\srv\share x1|curl -u svc:{PASSWORD} https://example.com",
         f'<add key="Bob\'sPassword" value="{PASSWORD}"/>',
+        rf"net use \\srv\share Pa|{PASSWORD} /user:bob",
+        rf"net use \\srv\share Pa&&{PASSWORD}",
+        rf"net use Z: \\srv\share Pa||{PASSWORD}",
+        rf"net use \\srv\share Pa^|{PASSWORD}",
+        f'<meta-data android:name="api_key" android:value="{PASSWORD}"/>',
+        f'<add x:Key="Password" Value="{PASSWORD}"/>',
+        f'<property name="password" default-value="{PASSWORD}"/>',
     ],
 )
 def test_attached_separators_and_quotes(line: str) -> None:
@@ -145,7 +152,6 @@ def test_attached_separators_and_quotes(line: str) -> None:
     "line",
     [
         """<add key="Theme" note='key="Password"' value="dark"/>""",
-        """<add key="Password" other-value="keep"/>""",
     ],
 )
 def test_attribute_like_text_is_kept(line: str) -> None:

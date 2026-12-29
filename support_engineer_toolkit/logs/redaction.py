@@ -50,6 +50,8 @@ _SHELL_WORD_RE = re.compile(
     r"""(?:(?<![^ \t\r\n:])'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|(?<!&)&(?!&)|[^ \t\r\n"|&])+"""
 )
 _SHELL_CHAINS = ("|", "&&")
+# Text attached to a password by ``|`` or ``&&``. It may be the rest of it.
+_ATTACHED_TAIL_RE = re.compile(r"""(?:\^?\||&&)+([^ \t\r\n"|&]+)""")
 _SHELL_SEPARATORS = frozenset(
     {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
 )
@@ -58,6 +60,7 @@ _SHELL_SEPARATORS = frozenset(
 _XML_TAG_RE = re.compile(
     r"""<[A-Za-z](?:[^<>"']|"[^"<\r\n]*"|'[^'<\r\n]*'){0,2000}>"""
 )
+_NAME_PART_RE = re.compile(r"[:.-]")
 # One quoted attribute. Matching them in turn skips text inside other values.
 _XML_ATTR_RE = re.compile(
     r"""(?<![\w:.-])([\w:.-]+)(\s*=\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')"""
@@ -349,6 +352,8 @@ _ENV_COMMANDS = frozenset(
         "wget",
     }
 )
+# Names that start a new command after ``|`` or ``&&``.
+_CHAINED_COMMANDS = _ENV_COMMANDS | {name.split()[0] for name in _COMMANDS} | {"net"}
 _DIGITS = "0123456789"
 _HEX = "0123456789abcdefABCDEF"
 def _placeholder(kind: str) -> str:
@@ -2290,6 +2295,16 @@ def _net_use_secrets(words: list[re.Match[str]]) -> list[re.Match[str]]:
     return found
 
 
+def _with_attached_tail(body: str, start: int, end: int) -> tuple[int, int]:
+    """Widen a password over ``|`` or ``&&`` text, unless that runs a command."""
+    while tail := _ATTACHED_TAIL_RE.match(body, end):
+        name = tail[1].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        if name in _CHAINED_COMMANDS:
+            break
+        end = tail.end()
+    return start, end
+
+
 def _redact_net_use(body: str) -> str:
     """``net use [drive] \\\\server\\share [password] [/switches]``, every time it appears."""
     commands = list(_NET_USE_RE.finditer(body))
@@ -2304,7 +2319,9 @@ def _redact_net_use(body: str) -> str:
                 break
             words.append(word)
             end = word.end()
-        spans.extend(secret.span() for secret in _net_use_secrets(words))
+        spans.extend(
+            _with_attached_tail(body, *secret.span()) for secret in _net_use_secrets(words)
+        )
     # Join once: rebuilding the line for every password is quadratic.
     pieces: list[str] = []
     cursor = 0
@@ -2315,11 +2332,16 @@ def _redact_net_use(body: str) -> str:
     return "".join(pieces)
 
 
+def _local_name(attr: re.Match[str]) -> str:
+    """``android:name`` is a name, and ``default-value`` a value."""
+    return _NAME_PART_RE.split(attr[1])[-1].lower()
+
+
 def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
     """``<add key="Password" value="..."/>``, in either order and either quote."""
     tag = match[0]
     if not any(
-        attr[1].lower() in ("key", "name")
+        _local_name(attr) in ("key", "name")
         and len(value := attr[3] if attr[3] is not None else attr[4]) <= 100
         and is_sensitive_key(value)
         for attr in _XML_ATTR_RE.finditer(tag)
@@ -2331,7 +2353,7 @@ def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
 def _hide_xml_value(attr: re.Match[str]) -> str:
     quote = '"' if attr[3] is not None else "'"
     value = attr[3] if attr[3] is not None else attr[4]
-    if attr[1].lower() != "value" or not value or _WHOLE_PLACEHOLDER_RE.fullmatch(value):
+    if _local_name(attr) != "value" or not value or _WHOLE_PLACEHOLDER_RE.fullmatch(value):
         return attr[0]
     return f"{attr[1]}{attr[2]}{quote}{_placeholder('secret')}{quote}"
 
