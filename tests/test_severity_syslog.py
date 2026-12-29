@@ -407,6 +407,13 @@ def test_rfc5424_rejects_unsupported_versions(parse_one, version):
     assert excinfo.value.code == "unsupported_version"
 
 
+@pytest.mark.parametrize("version", ["00", "01", "001"])
+def test_rfc5424_rejects_a_version_with_a_leading_zero(parse_one, version):
+    with pytest.raises(ParseError) as excinfo:
+        parse_one("rfc5424", rfc5424(version=version))
+    assert excinfo.value.code == "unparseable"
+
+
 def test_rfc5424_three_digit_version_is_reported_as_unsupported(parse_one):
     with pytest.raises(ParseError) as excinfo:
         parse_one("rfc5424", rfc5424(version=100))
