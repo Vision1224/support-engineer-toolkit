@@ -51,6 +51,8 @@ _SSN_KEY_RE = re.compile(
 )
 # The same word at a camelCase boundary, as in ``userSSN``.
 _CAMEL_SSN_RE = re.compile(r"[a-z0-9](?:SSN|Ssn)(?:Number|No)?$")
+# Yes/no names such as ``has_ssn`` and ``isSocialSecurity`` hold no number.
+_SSN_FLAG_RE = re.compile(r"(?:has|is)_?(?:ssn|social)")
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -372,7 +374,7 @@ def is_sensitive_key(key: str) -> bool:
         return True
     compact = normalized.replace("_", "")
     named_ssn = _SSN_KEY_RE.search(normalized) or _CAMEL_SSN_RE.search(key)
-    if named_ssn and not normalized.startswith(("has_", "is_")):
+    if named_ssn and not _SSN_FLAG_RE.match(normalized):
         return True
     if any(
         token in compact
@@ -872,6 +874,19 @@ def _putty_line_has_no_payload(body: str) -> bool:
     return not message.strip()
 
 
+def _looks_like_credential(value: str) -> bool:
+    """Whether an unfamiliar authorization value is a token rather than prose.
+
+    It is a token, with or without a scheme word before it, when the last word
+    is long enough and is not an ordinary lowercase word.
+    """
+    words = value.split()
+    if not 1 <= len(words) <= 2 or PLACEHOLDER_PREFIX in value:
+        return False
+    token = words[-1].rstrip(".,;")
+    return len(token) >= 8 and not (token.isalpha() and token.islower())
+
+
 def _header_redaction(body: str) -> str | None:
     indent = _indent(body)
     text = body[indent:]
@@ -916,7 +931,9 @@ def _header_redaction(body: str) -> str | None:
             rest = value[len(candidate) :].strip()
             break
     if not scheme:
-        if value.startswith("AWS4-HMAC-SHA256"):
+        if value.startswith("AWS4-HMAC-SHA256") or (
+            name.endswith("authorization") and _looks_like_credential(value)
+        ):
             return f"{prefix} {_placeholder('authorization')}"
         return f"{prefix} {value}"
     if scheme.lower() == "basic":

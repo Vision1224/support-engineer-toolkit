@@ -351,6 +351,8 @@ Check output before you share it. These cases are known:
 - An access key ID followed by `/` and its secret key hides only the ID unless
   the word `secret` comes before them.
 - `--password value` is recognised; `--passwd value` is not.
+- An unfamiliar `Authorization` scheme is hidden only when the header starts the
+  line and its value looks like a token.
 - A social security number written without dashes is hidden only when its field
   name says what it is, such as `ssn` or `social_security`.
 - A cookie header line that ends in a bare word such as `Bearer` hides the next
