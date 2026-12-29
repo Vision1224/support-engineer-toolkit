@@ -125,3 +125,28 @@ def test_review_findings_are_hidden(line: str) -> None:
 
 def test_quoted_password_is_hidden_whole() -> None:
     assert "two" not in redact_text(rf'net use \\fs01\share "{PASSWORD} two"')
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        rf"net use \\srv\share|curl -u svc:{PASSWORD} https://example.com",
+        rf"net use \\srv\share&&docker login -u bob -p {PASSWORD}",
+        rf"net use \\srv\share &&docker login -u bob -p {PASSWORD}",
+        rf"net use \\srv\share x1|curl -u svc:{PASSWORD} https://example.com",
+        f'<add key="Bob\'sPassword" value="{PASSWORD}"/>',
+    ],
+)
+def test_attached_separators_and_quotes(line: str) -> None:
+    assert PASSWORD not in redact_text(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        """<add key="Theme" note='key="Password"' value="dark"/>""",
+        """<add key="Password" other-value="keep"/>""",
+    ],
+)
+def test_attribute_like_text_is_kept(line: str) -> None:
+    assert redact_text(line) == line

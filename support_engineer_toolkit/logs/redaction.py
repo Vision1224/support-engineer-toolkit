@@ -45,7 +45,11 @@ _NET_USE_RE = re.compile(r"\bnet(?:\.exe)?[ \t]+use\b", re.IGNORECASE)
 # A word, keeping quoted parts together, as in ``/user:"corp\\my user"``. A
 # single quote groups only when it opens at the start of a word (or after ``:``)
 # and closes at the end of one, so that apostrophes split or join nothing.
-_SHELL_WORD_RE = re.compile(r"""(?:(?<![^ \t\r\n:])'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|[^ \t\r\n"])+""")
+# An unquoted ``|`` or ``&&`` ends a word even with no space around it.
+_SHELL_WORD_RE = re.compile(
+    r"""(?:(?<![^ \t\r\n:])'[^'\r\n]*'(?![^ \t\r\n])|"[^"\r\n]*"?|(?<!&)&(?!&)|[^ \t\r\n"|&])+"""
+)
+_SHELL_CHAINS = ("|", "&&")
 _SHELL_SEPARATORS = frozenset(
     {"&", "&&", "|", "||", ";", ">", ">>", ">nul", "1>nul", "2>nul", "2>&1"}
 )
@@ -54,11 +58,9 @@ _SHELL_SEPARATORS = frozenset(
 _XML_TAG_RE = re.compile(
     r"""<[A-Za-z](?:[^<>"']|"[^"<\r\n]*"|'[^'<\r\n]*'){0,2000}>"""
 )
-_XML_NAME_ATTR_RE = re.compile(
-    r"""\b(?:key|name)\s*=\s*(["'])([^"'\r\n]{1,100})\1""", re.IGNORECASE
-)
-_XML_VALUE_ATTR_RE = re.compile(
-    r"""(\bvalue\s*=\s*(["']))(?!\[REDACTED:[a-z0-9_]+\]\2)(?:(?!\2)[^\r\n])+""", re.IGNORECASE
+# One quoted attribute. Matching them in turn skips text inside other values.
+_XML_ATTR_RE = re.compile(
+    r"""(?<![\w:.-])([\w:.-]+)(\s*=\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')"""
 )
 # A word that is nothing but a placeholder, so there is no secret left in it.
 _WHOLE_PLACEHOLDER_RE = re.compile(r"""["']?\[REDACTED:[a-z0-9_]+\][.,;:)\]}"']*""")
@@ -2295,10 +2297,13 @@ def _redact_net_use(body: str) -> str:
     for number, command in enumerate(commands):
         limit = commands[number + 1].start() if number + 1 < len(commands) else len(body)
         words: list[re.Match[str]] = []
-        for word in _SHELL_WORD_RE.finditer(body, command.end(), limit):
-            if word[0] in _SHELL_SEPARATORS:
+        end = command.end()
+        for word in _SHELL_WORD_RE.finditer(body, end, limit):
+            gap = body[end : word.start()]
+            if word[0] in _SHELL_SEPARATORS or any(chain in gap for chain in _SHELL_CHAINS):
                 break
             words.append(word)
+            end = word.end()
         spans.extend(secret.span() for secret in _net_use_secrets(words))
     # Join once: rebuilding the line for every password is quadratic.
     pieces: list[str] = []
@@ -2313,11 +2318,22 @@ def _redact_net_use(body: str) -> str:
 def _redact_xml_attribute_tag(match: re.Match[str]) -> str:
     """``<add key="Password" value="..."/>``, in either order and either quote."""
     tag = match[0]
-    if not any(is_sensitive_key(name[2]) for name in _XML_NAME_ATTR_RE.finditer(tag)):
+    if not any(
+        attr[1].lower() in ("key", "name")
+        and len(value := attr[3] if attr[3] is not None else attr[4]) <= 100
+        and is_sensitive_key(value)
+        for attr in _XML_ATTR_RE.finditer(tag)
+    ):
         return tag
-    return _XML_VALUE_ATTR_RE.sub(lambda value: value[1] + _placeholder("secret"), tag)
+    return _XML_ATTR_RE.sub(_hide_xml_value, tag)
 
 
+def _hide_xml_value(attr: re.Match[str]) -> str:
+    quote = '"' if attr[3] is not None else "'"
+    value = attr[3] if attr[3] is not None else attr[4]
+    if attr[1].lower() != "value" or not value or _WHOLE_PLACEHOLDER_RE.fullmatch(value):
+        return attr[0]
+    return f"{attr[1]}{attr[2]}{quote}{_placeholder('secret')}{quote}"
 
 
 def _redact_xml_elements(text: str) -> str:
