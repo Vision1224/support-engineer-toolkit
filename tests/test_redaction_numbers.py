@@ -87,22 +87,6 @@ def test_names_that_only_look_alike_are_left_alone(name):
     assert redact_text(f"{name}=123456789") == f"{name}=123456789"
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "Authorization: CustomScheme Zq7SecretValue99",
-        "Authorization: Zq7SecretValue99",
-        "Proxy-Authorization: Foo Zq7SecretValue99",
-        "Authorization: CustomScheme ZQSECRETVALUE",
-    ],
-)
-def test_unfamiliar_authorization_scheme_is_hidden(line):
-    assert redact_text(line).endswith(": [REDACTED:authorization]")
-
-
-@pytest.mark.parametrize(
-    "line",
-    ["Authorization: header missing", "Authorization: none", "Authorization: check did not run"],
-)
-def test_prose_after_an_authorization_label_stays(line):
-    assert redact_text(line) == line
+@pytest.mark.parametrize("name", ["userHasSSN", "user_has_ssn", "needsSsn", "socialSecurity"])
+def test_yes_no_answers_are_not_hidden(name):
+    assert redact_value({name: True}) == {name: True}

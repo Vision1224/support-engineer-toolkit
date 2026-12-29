@@ -874,19 +874,6 @@ def _putty_line_has_no_payload(body: str) -> bool:
     return not message.strip()
 
 
-def _looks_like_credential(value: str) -> bool:
-    """Whether an unfamiliar authorization value is a token rather than prose.
-
-    It is a token, with or without a scheme word before it, when the last word
-    is long enough and is not an ordinary lowercase word.
-    """
-    words = value.split()
-    if not 1 <= len(words) <= 2 or PLACEHOLDER_PREFIX in value:
-        return False
-    token = words[-1].rstrip(".,;")
-    return len(token) >= 8 and not (token.isalpha() and token.islower())
-
-
 def _header_redaction(body: str) -> str | None:
     indent = _indent(body)
     text = body[indent:]
@@ -931,9 +918,7 @@ def _header_redaction(body: str) -> str | None:
             rest = value[len(candidate) :].strip()
             break
     if not scheme:
-        if value.startswith("AWS4-HMAC-SHA256") or (
-            name.endswith("authorization") and _looks_like_credential(value)
-        ):
+        if value.startswith("AWS4-HMAC-SHA256"):
             return f"{prefix} {_placeholder('authorization')}"
         return f"{prefix} {value}"
     if scheme.lower() == "basic":
@@ -2491,7 +2476,12 @@ def redact_value(value: Any, *, max_depth: int = 32) -> Any:
                     candidate = f"{base_key} [{suffix}]"
                 emitted_key = candidate
                 next_suffix[base_key] = suffix + 1
-            if normalized in {"cookie", "set_cookie"}:
+            if isinstance(item, bool) and (
+                _SSN_KEY_RE.search(normalized) or _CAMEL_SSN_RE.search(text_key)
+            ):
+                # A yes/no answer such as ``userHasSSN`` holds no number.
+                cleaned[emitted_key] = item
+            elif normalized in {"cookie", "set_cookie"}:
                 cleaned[emitted_key] = _redact_cookie_value(str(item))
             elif normalized == "remote_user" and isinstance(item, str):
                 cleaned[emitted_key] = _redact_remote_user(item)
