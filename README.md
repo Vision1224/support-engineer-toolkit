@@ -253,7 +253,8 @@ malformed line, a format change, a new source, or any change to those identity
 fields.
 The patterns are linear-time. The test suite exercises adversarial lines built
 from repeated quotes, separators, brackets, key words, commands, letters, and
-base64. Timing uses the best of two runs at 256 KiB and 1 MiB; it fails at 3 s
+base64. Timing uses the fastest of up to five runs at 256 KiB and 1 MiB, leaving out time
+spent waiting for a CPU on Linux; it fails at 3 s
 or more, or at 0.25 s or more with 6x or more growth. Nested values are scanned
 iteratively with a fixed nesting limit.
 
