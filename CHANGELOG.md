@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- A gzip file read through a named pipe was lost: the run reported no records and exited 0.
+  Gzip on standard input is now decompressed too.
 - A truncated or damaged gzip input fails with exit 1 and names the file, instead of a
   traceback or "cannot write output: None". Records already written stay in the output.
 - RFC 5424 syslog lines whose version has a leading zero, such as `001`, are no

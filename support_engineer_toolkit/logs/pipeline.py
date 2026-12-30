@@ -381,20 +381,61 @@ def iter_records(
 
 
 
-def _open_source(path: str) -> tuple[str, BinaryIO, bool]:
+class _Rejoined(io.RawIOBase):
+    """Bytes already taken from a pipe, followed by the rest of it."""
+
+    def __init__(self, head: bytes, rest: BinaryIO) -> None:
+        self._head = head
+        self._rest = rest
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        # read1 hands over what has arrived, so a live pipe is not held back.
+        data = self._head[: len(buffer)] or self._rest.read1(len(buffer)) or b""
+        self._head = self._head[len(data) :]
+        buffer[: len(data)] = data
+        return len(data)
+
+
+def _decompressing(handle: BinaryIO) -> tuple[BinaryIO, list[BinaryIO]]:
+    """Return the stream to read and what was wrapped around ``handle``.
+
+    The source is opened once only: a pipe cannot be read a second time.
+    """
+    position = handle.tell() if handle.seekable() else None
+    head = handle.read(2)
+    if position is not None:
+        handle.seek(position)
+        stream = handle
+    else:
+        stream = io.BufferedReader(_Rejoined(head, handle))
+    if head != b"\x1f\x8b":
+        return stream, []
+    unpacked = gzip.GzipFile(fileobj=stream, mode="rb")
+    return unpacked, [unpacked]
+
+
+def _open_source(path: str) -> tuple[str, BinaryIO, list[BinaryIO]]:
+    """Return ``(name, stream, handles_to_close)``."""
     if path == "-":
         if sys.stdin is None:
             raise IngestError("cannot read standard input: it is closed")
-        return "<stdin>", sys.stdin.buffer, False
+        name, handle, owned = "<stdin>", sys.stdin.buffer, []
+    else:
+        try:
+            handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
+        except OSError as exc:
+            raise IngestError(f"cannot open {path}: {exc.strerror}") from None
+        name, owned = path, [handle]
     try:
-        handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
+        stream, wrappers = _decompressing(handle)
     except OSError as exc:
-        raise IngestError(f"cannot open {path}: {exc.strerror}") from None
-    magic = handle.peek(2)[:2]
-    if magic == b"\x1f\x8b":
-        handle.close()
-        return path, gzip.open(path, "rb"), True
-    return path, handle, True
+        for item in owned:
+            item.close()
+        raise IngestError(f"cannot read {name}: {exc.strerror}") from None
+    return name, stream, [*wrappers, *owned]
 
 
 @contextmanager
@@ -415,11 +456,10 @@ def open_ingest(
     try:
         sources: list[tuple[str, BinaryIO]] = []
         for path in paths or ["-"]:
-            name, handle, owned = _open_source(path)
+            name, stream, owned = _open_source(path)
             names.append(name)
-            sources.append((name, handle))
-            if owned:
-                handles.append(handle)
+            sources.append((name, stream))
+            handles.extend(owned)
         yield names, iter_records(sources, options=options, sink=sink, stats=stats)
     finally:
         for handle in handles:
