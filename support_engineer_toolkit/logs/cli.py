@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--max-fields", type=int, default=_DEFAULT_LIMITS.max_fields)
 
     demo = subparsers.add_parser("demo", help="run the synthetic interoperability demonstration")
-    demo.add_argument("--fixtures", default=None, help="path to mixed.log (defaults to ./fixtures)")
+    demo.add_argument("--fixtures", default=None, help="path to mixed.log (defaults to ./fixtures, else the packaged sample)")
     demo.add_argument("--format", choices=_FORMAT_CHOICES, default="auto")
     demo.add_argument("--default-tz", default="UTC")
     demo.add_argument("--assume-year", type=int, default=2024)
@@ -270,6 +270,7 @@ def _default_fixture() -> Path:
     candidates = (
         Path.cwd() / "fixtures" / "mixed.log",
         Path(__file__).resolve().parents[2] / "fixtures" / "mixed.log",
+        Path(__file__).resolve().parent / "sample" / "mixed.log",
     )
     for candidate in candidates:
         if candidate.is_file():

@@ -23,6 +23,9 @@ set-logs = "support_engineer_toolkit.logs.cli:main"
 [tool.setuptools.packages.find]
 include = ["support_engineer_toolkit*"]
 
+[tool.setuptools.package-data]
+"support_engineer_toolkit.logs" = ["sample/mixed.log"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

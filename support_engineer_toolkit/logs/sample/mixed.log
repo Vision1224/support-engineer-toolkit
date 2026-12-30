@@ -1,0 +1,14 @@
+<134>1 2024-05-01T12:00:00Z web-01 checkout 1000 REQ-1 [trace@32473 trace_id="abc123" span_id="def456"] order created
+<30>May  1 12:01:00 db-01 postgres[2222]: connection accepted
+{"@timestamp":"2024-05-01T08:02:00.500-04:00","log.level":"warn","service.name":"billing","host.name":"api-02","process.pid":3333,"message":"retry scheduled","http":{"status_code":503},"event":{"id":"evt-1"}}
+192.0.2.20 - - [01/May/2024:12:03:00 +0000] "POST /v1/charges HTTP/1.1" 502 128 "-" "curl/8.0"
+198.51.100.30 - bob [01/May/2024:12:04:00 +0000] "GET /health HTTP/1.1" 404 0
+{"timestamp":"2024-05-01T12:05:00Z","level":"error","message":"login failed for alice@example.com with password=hunter2","user":{"email":"alice@example.com","api_key":"sk_live_synthetic_1234567890"},"token":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","aws_key":"AKIAIOSFODNN7EXAMPLE","slack":"xoxb-1234567890-synthetic","card":"4111 1111 1111 1111","jwt":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJl"}
+<131>1 2024-05-01T12:06:00Z edge-01 gateway - - - upstream rejected Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJl
+{"ts":1714565220000,"level":"debug","message":"cache warm","service":"search"}
+<14>May  1 12:08:00 batch-01 job completed
+
+this line matches no supported format
+<999>1 2024-05-01T12:09:00Z host app - - - priority out of range
+{"timestamp":"not-a-time","message":"bad timestamp"}
+{"timestamp":"2024-05-01T12:11:00Z",

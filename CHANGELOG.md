@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- `set-logs demo` now works after `pip install .`. Before, it stopped with "fixture not
+  found" because the sample file was not part of the installed package.
 - A gzip file read through a named pipe was lost: the run reported no records and exited 0.
   Gzip on standard input is now decompressed too.
 - A truncated or damaged gzip input fails with exit 1 and names the file, instead of a
