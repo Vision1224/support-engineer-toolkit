@@ -260,6 +260,7 @@ def iter_records(
             str, str | None, str | None, int | None
         ] | None = None
         previous_format: str | None = None
+        records_before, reported_before = stats.records, sink.total
         for line_number, content, consumed, too_long in _iter_bounded_lines(
             stream, limits.max_line_bytes
         ):
@@ -361,6 +362,9 @@ def iter_records(
             )
             sequence += 1
             yield final
+        # Only an input that would otherwise pass in silence: bad lines report themselves.
+        if stats.records == records_before and sink.total == reported_before:
+            sink.emit("no_records", "no records read from this input", source=name)
 
 
 
