@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -93,17 +94,17 @@ UNITS = [
 @pytest.mark.parametrize("unit", UNITS, ids=[repr(unit) for unit in UNITS])
 def test_repeated_unit_is_linear_and_does_not_raise(unit):
     code = (
-        "import time\n"
+        "import sys\n"
+        f"sys.path.append({str(Path(__file__).parent)!r})\n"
         "from support_engineer_toolkit.logs.redaction import redact_text\n"
+        "from timing import best_pair\n"
         f"u = {unit!r}\n"
-        "def best(n):\n"
-        "    s = (u * (n // len(u) + 1))[:n]\n"
-        "    runs = []\n"
-        "    for _ in range(2):\n"
-        "        t = time.perf_counter(); redact_text(s)\n"
-        "        runs.append(time.perf_counter() - t)\n"
-        "    return min(runs)\n"
-        "print(best(262144), best(1048576))\n"
+        f"small, big = ((u * (n // len(u) + 1))[:n] for n in ({SMALL}, {ONE_MIB}))\n"
+        "print(*best_pair(\n"
+        "    lambda: redact_text(small),\n"
+        "    lambda: redact_text(big),\n"
+        f"    passes=lambda a, b: b < {CEILING_S} and (b < 0.25 or b / a < {MAX_GROWTH}),\n"
+        "))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],

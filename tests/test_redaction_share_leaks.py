@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
+from timing import best, best_pair
 
 from support_engineer_toolkit.logs.redaction import redact_text
 
@@ -71,9 +70,8 @@ def test_share_path_survives() -> None:
 
 @pytest.mark.parametrize("unit", ["<a ", "<add key=", r"net use \\s ", '<a "', "<a 'x' ", 'net use "', "hf_", "SG."])
 def test_repeated_fragments_stay_fast(unit: str) -> None:
-    start = time.perf_counter()
-    redact_text(unit * 20000)
-    assert time.perf_counter() - start < 5
+    text = unit * 20000
+    assert best(lambda: redact_text(text), limit=5) < 5
 
 
 @pytest.mark.parametrize(
@@ -89,14 +87,14 @@ def test_redacting_twice_changes_nothing_more(line: str) -> None:
 
 
 def test_many_commands_on_one_line_stay_linear() -> None:
-    def cost(count: int) -> float:
-        line = "net use \\\\s\\share hunter9 & " * count
-        start = time.perf_counter()
-        redact_text(line)
-        return time.perf_counter() - start
-
-    small = min(cost(4000) for _ in range(3))
-    assert cost(32000) < small * 24 + 1
+    command = "net use \\\\s\\share hunter9 & "
+    few, many = command * 4000, command * 32000
+    small, big = best_pair(
+        lambda: redact_text(few),
+        lambda: redact_text(many),
+        passes=lambda small, big: big < small * 24 + 1,
+    )
+    assert big < small * 24 + 1
 
 
 @pytest.mark.parametrize(

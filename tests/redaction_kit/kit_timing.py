@@ -19,7 +19,11 @@ Rules (judge()), each checked per shape, on a single run (no retry: a redactor t
 slow only on its first run fails):
   - the worker loads, answers every request in step and within CHILD_TIMEOUT_S
   - timing uses the plain repeated shape and the same shape ending in keywords, the
-    best of REPS calls at every size; growth is judged on each line by itself and the
+    best of REPS calls at every size, the sizes taking turns so a slow spell hits all
+    of them; time the worker spent ready to run but waiting for a CPU is left out
+    (Linux schedstat, read by the parent; sleeping and waiting on threads or
+    child processes still count), and the worker collects garbage between calls
+    with what it loaded at start frozen out (the collector stays on); growth is judged on each line by itself and the
     ceiling on the slower of the two; then a
     copy with three fake secrets (start, middle, end) is redacted at each size and
     none may survive, so a redactor that skips long lines fails
@@ -37,6 +41,7 @@ slow only on its first run fails):
     the reference scan timed after the last worker, after a 1 s pause, must not be
     more than REFERENCE_DRIFT times the one before the first worker
 """
+import gc
 import hashlib
 import json
 import math
@@ -50,7 +55,7 @@ import tempfile
 import time
 
 SIZES = (64 * 1024, 256 * 1024, 1024 * 1024)
-REPS = 3                   # calls per line and size; the fastest counts
+REPS = 5                   # calls per line and size, sizes taking turns; the fastest counts
 MAX_STEP_GROWTH = 5.0      # 4x is linear; n^1.16 reaches 5x per 4x step
 MAX_EXPONENT = 1.2         # fitted on the differences between sizes
 CEILING_FACTOR = 60.0      # times the reference scan, at every size
@@ -180,10 +185,12 @@ def worker(repo):
         return
     sys.stdout.write(json.dumps({"ready": True}) + "\n")
     sys.stdout.flush()
+    gc.freeze()
     for raw in sys.stdin:
         req = json.loads(raw)
         sys.stdout.write(json.dumps({"i": req["i"], "o": f(req["t"])}) + "\n")
         sys.stdout.flush()
+        gc.collect()
 
 
 # ---------------------------------------------------------------- parent side
@@ -322,7 +329,50 @@ def _processes_in(folder):
     return found
 
 
+def _waited_for_cpu(task):
+    """Seconds a task (a pid, or "thread-self") has been runnable without a CPU; 0.0
+    where Linux schedstat is not available, which leaves plain wall time."""
+    try:
+        with open(f"/proc/{task}/schedstat", "rb") as fh:
+            return int(fh.read().split()[1]) / 1e9
+    except (OSError, IndexError, ValueError):
+        return 0.0
+
+
+def _wait_until_idle(pid):
+    """Return once the process sleeps. The kernel adds a wait to schedstat only when
+    it ends, so a wait that began before the clock started would be taken off the
+    call that follows it."""
+    for _ in range(2000):
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                state = fh.read().rsplit(b")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            return
+        if state != b"R":
+            return
+        time.sleep(0.0005)
+
+
+def _once(fn, arg, pid=None):
+    """Wall time of fn(arg), less the time spent waiting for a CPU by the process
+    doing the work: pid if given (the worker), else this thread. Only one of the two
+    is taken off, so the same moment is never subtracted twice."""
+    task = "thread-self" if pid is None else pid
+    if pid is not None:
+        _wait_until_idle(pid)
+    # Both readings sit inside the timed span, so no wait that happened outside it can
+    # be taken off.
+    t0 = time.perf_counter()
+    before = _waited_for_cpu(task)
+    fn(arg)
+    waited = _waited_for_cpu(task) - before
+    return max(time.perf_counter() - t0 - waited, 1e-9)
+
+
 def _best(fn, arg, reps):
+    """Fastest wall time, waiting for a CPU included: run_kit.py's drift check needs
+    to see work left running."""
     best = None
     for _ in range(reps):
         t0 = time.perf_counter()
@@ -339,23 +389,29 @@ def time_shape(repo, label, python=sys.executable):
     for judge(). A worker failure is part of the result, never an exception."""
     unit = SHAPES[label]
     plains = [(unit * (n // len(unit) + 1))[:n] for n in SIZES]
-    refs = [_best(reference, line, 3) for line in plains]
+    refs = [min(_once(reference, line) for _ in range(3)) for line in plains]
     result = {"t": [], "refs": refs, "ref": refs[-1], "secret_ok": []}
     remote = None
     try:
         remote = Remote(repo, python)
         remote.call("warm up " * 128)
         result["t_lines"] = [[], []]
-        for n in SIZES:
-            best = 0.0
-            for k, line in enumerate(timing_lines(unit, n)):
-                one = _best(remote.call, line, REPS)
-                result["t_lines"][k].append(one)
-                best = max(best, one)
-            result["t"].append(best)
-            if best > SIZE_BUDGET_S:
+        lines = [timing_lines(unit, n) for n in SIZES]
+        pid = remote.proc.pid
+        # First round: smallest size first, so a runaway redactor stops early.
+        for pair in lines:
+            for k, line in enumerate(pair):
+                result["t_lines"][k].append(_once(remote.call, line, pid))
+            result["t"].append(max(series[-1] for series in result["t_lines"]))
+            if result["t"][-1] > SIZE_BUDGET_S:
                 result["stopped"] = True
                 return result
+        for _ in range(REPS - 1):
+            for i, pair in enumerate(lines):
+                for k, line in enumerate(pair):
+                    took = _once(remote.call, line, pid)
+                    result["t_lines"][k][i] = min(result["t_lines"][k][i], took)
+        result["t"] = [max(both) for both in zip(*result["t_lines"])]
         for n in SIZES:
             out = remote.call(build_line(unit, n))
             result["secret_ok"].append(not any(f"KitLongFake{t}9" in out for t in "SME"))

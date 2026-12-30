@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import time
-
 import pytest
+from timing import best
 
 from support_engineer_toolkit.logs.pipeline import _truncate_value
 from support_engineer_toolkit.logs.redaction import RedactionState, redact_text
@@ -162,16 +161,14 @@ def test_odd_numeric_severity_is_unknown(level):
 
 @pytest.mark.parametrize("tail", [" private key", " -----begin ", "  begin   private key"])
 def test_long_hyphen_run_is_scanned_in_linear_time(tail):
-    started = time.perf_counter()
-    redact_text("-" * 200_000 + tail)
-    assert time.perf_counter() - started < 10
+    text = "-" * 200_000 + tail
+    assert best(lambda: redact_text(text), limit=10) < 10
 
 
 def test_many_colliding_field_names_stay_distinct_and_fast():
     record = {f"abcdefgh{index}": index for index in range(20_000)}
-    started = time.perf_counter()
     bounded = _truncate_value(record, 8)
-    assert time.perf_counter() - started < 10
+    assert best(lambda: _truncate_value(record, 8), limit=10) < 10
     assert sorted(bounded.values()) == list(range(20_000))
     assert all(len(key) <= 8 for key in bounded)
 
@@ -188,9 +185,8 @@ def test_flow_entries_with_spaced_keys_are_redacted(text):
 
 @pytest.mark.parametrize("unit", [":", "name: ", "value: "])
 def test_repeated_flow_delimiters_are_scanned_in_linear_time(unit):
-    started = time.perf_counter()
-    redact_text("{" + unit * (200_000 // len(unit)))
-    assert time.perf_counter() - started < 10
+    text = "{" + unit * (200_000 // len(unit))
+    assert best(lambda: redact_text(text), limit=10) < 10
 
 
 @pytest.mark.parametrize("field", ["data", "stringData"])

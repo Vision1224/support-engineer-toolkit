@@ -19,6 +19,12 @@ After the independent review of v3 (reviews/redaction-kit-v3.md) found five ways
 - the pytest file times the checkout it lives in (repo root two levels up), not whatever package is installed
 Self-test: selftest/RESULTS.md.
 
+# Kit v6 (2026-12-30; steadier measurement only, limits, shapes and tables unchanged)
+A "curl-word" growth of 5.1x against the 5x limit failed CI on Python 3.11 with the code unchanged.
+- best of 5 calls (was 3), and the three sizes take turns, so a slow spell hits all of them
+- time the worker spent runnable but waiting for a CPU is subtracted (Linux /proc/PID/schedstat, read by the parent); sleeping and waiting on threads or child processes still count. The drift check in run_kit.py still uses plain wall time
+- the worker runs gc.freeze() after loading and gc.collect() between calls
+
 # Kit v5 (2026-12-28; timing and checks moved out of the checkout's process, tables unchanged)
 After the independent review of v4 at f24f61e: a checkout that replaced the kit's timer passed a quadratic redactor, and a redactor slow only on its first run passed on the retry.
 - run_kit.py (the parent) never imports the checkout; it checks sys.modules at the end and exits 2 if it was imported, or if any kit file changed during the run. Every redaction, the case tables included, goes through a worker process (kit_timing.py --worker) that imports the checkout with a private bytecode cache, an empty working folder, a minimal environment and its own session, checks the redactor's code comes from the checkout, and only returns redacted text, one JSON line per request, with request ids checked.
