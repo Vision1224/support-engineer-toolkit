@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import sys
+import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -95,7 +96,19 @@ class IngestResult:
     sources: list[str]
 
 
-def _iter_bounded_lines(stream: BinaryIO, max_line_bytes: int) -> Iterator[tuple[int, bytes, int, bool]]:
+def _read_line(stream: BinaryIO, limit: int, name: str) -> bytes:
+    """``readline`` that reports an unreadable source as an :class:`IngestError`."""
+    try:
+        return stream.readline(limit)
+    except (EOFError, zlib.error, gzip.BadGzipFile):
+        raise IngestError(f"cannot read {name}: damaged or truncated gzip data") from None
+    except OSError as exc:
+        raise IngestError(f"cannot read {name}: {exc.strerror}") from None
+
+
+def _iter_bounded_lines(
+    stream: BinaryIO, max_line_bytes: int, name: str
+) -> Iterator[tuple[int, bytes, int, bool]]:
     """Yield ``(line_number, content, bytes_consumed, too_long)``.
 
     Overlong lines are drained in fixed-size chunks so memory stays bounded
@@ -104,7 +117,7 @@ def _iter_bounded_lines(stream: BinaryIO, max_line_bytes: int) -> Iterator[tuple
     line_number = 0
     read_limit = max_line_bytes + 2
     while True:
-        raw = stream.readline(read_limit)
+        raw = _read_line(stream, read_limit, name)
         if not raw:
             return
         line_number += 1
@@ -117,7 +130,7 @@ def _iter_bounded_lines(stream: BinaryIO, max_line_bytes: int) -> Iterator[tuple
             continue
         if len(raw) > max_line_bytes + 1:
             while True:
-                chunk = stream.readline(_DRAIN_CHUNK)
+                chunk = _read_line(stream, _DRAIN_CHUNK, name)
                 if not chunk:
                     break
                 consumed += len(chunk)
@@ -262,7 +275,7 @@ def iter_records(
         previous_format: str | None = None
         records_before, reported_before = stats.records, sink.total
         for line_number, content, consumed, too_long in _iter_bounded_lines(
-            stream, limits.max_line_bytes
+            stream, limits.max_line_bytes, name
         ):
             stats.lines_read += 1
             stats.bytes_read += consumed
