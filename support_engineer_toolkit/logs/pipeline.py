@@ -407,19 +407,23 @@ def _decompressing(handle: BinaryIO) -> BinaryIO:
 
     The source is opened once only: a pipe cannot be read a second time.
     """
-    if not hasattr(handle, "read"):
+    isatty = getattr(handle, "isatty", None)
+    # Nobody types gzip, and reading ahead at a terminal can eat its end-of-file.
+    if not hasattr(handle, "read") or (isatty is not None and isatty()):
         return handle
     seekable = getattr(handle, "seekable", None)
     position = handle.tell() if seekable is not None and seekable() else None
     head = handle.read(2)
     if head is None:  # non-blocking and nothing there: nothing was taken
         return handle
+    while 0 < len(head) < 2:  # a raw pipe may hand over one byte at a time
+        more = handle.read(2 - len(head))
+        if not more:
+            break
+        head += more
     if position is not None:
         handle.seek(position)
         stream = handle
-    elif len(head) < 2:
-        # That was the end. Asking a terminal again would wait for a second one.
-        stream = io.BytesIO(head)
     else:
         stream = io.BufferedReader(_Rejoined(head, handle))
     return gzip.GzipFile(fileobj=stream, mode="rb") if head == b"\x1f\x8b" else stream

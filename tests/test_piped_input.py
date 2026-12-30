@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import io
 import os
 import subprocess
 import sys
@@ -76,18 +77,30 @@ def test_an_idle_standard_input_does_not_hold_back_earlier_files(tmp_path):
     assert alive and b"boom" in first
 
 
-def test_a_terminal_is_not_asked_twice_for_its_end():
+def test_nothing_is_read_ahead_from_a_terminal():
     class Terminal:
-        reads = 0
+        def isatty(self):
+            return True
 
         def read(self, size=-1):
-            self.reads += 1
-            return b"\n" if self.reads == 1 else b""
+            raise AssertionError("read ahead")
 
     terminal = Terminal()
-    stream = _decompressing(terminal)
-    assert [stream.readline(), stream.readline()] == [b"\n", b""]
-    assert terminal.reads == 1
+    assert _decompressing(terminal) is terminal
+
+
+@pytest.mark.parametrize("payload", [LINE, gzip.compress(LINE)], ids=["plain", "gzip"])
+def test_a_raw_pipe_that_gives_one_byte_first_is_read_in_full(payload):
+    class OneByteFirst:
+        def __init__(self):
+            self.rest = io.BytesIO(payload)
+            self.first = True
+
+        def read(self, size=-1):
+            size, self.first = (1, False) if self.first else (size, False)
+            return self.rest.read(size)
+
+    assert _decompressing(OneByteFirst()).readline() == LINE
 
 
 def test_a_non_blocking_input_with_nothing_there_does_not_crash():
