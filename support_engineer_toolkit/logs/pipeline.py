@@ -381,20 +381,82 @@ def iter_records(
 
 
 
-def _open_source(path: str) -> tuple[str, BinaryIO, bool]:
+class _Rejoined(io.RawIOBase):
+    """Bytes already taken from a pipe, followed by the rest of it."""
+
+    def __init__(self, head: bytes, rest: BinaryIO) -> None:
+        self._head = head
+        self._rest = rest
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        data = self._head[: len(buffer)]
+        if not data:
+            # read1 hands over what has arrived, so a live pipe is not held back.
+            read = getattr(self._rest, "read1", self._rest.read)
+            data = read(len(buffer)) or b""
+        self._head = self._head[len(data) :]
+        buffer[: len(data)] = data
+        return len(data)
+
+
+def _decompressing(handle: BinaryIO) -> BinaryIO:
+    """Return the stream to read for ``handle``, unpacking gzip.
+
+    The source is opened once only: a pipe cannot be read a second time.
+    """
+    isatty = getattr(handle, "isatty", None)
+    # Nobody types gzip, and reading ahead at a terminal can eat its end-of-file.
+    if not hasattr(handle, "read") or (isatty is not None and isatty()):
+        return handle
+    seekable = getattr(handle, "seekable", None)
+    position = handle.tell() if seekable is not None and seekable() else None
+    head = handle.read(2)
+    if head is None:  # non-blocking and nothing there: nothing was taken
+        return handle
+    while 0 < len(head) < 2:  # a raw pipe may hand over one byte at a time
+        more = handle.read(2 - len(head))
+        if not more:
+            break
+        head += more
+    if position is not None:
+        handle.seek(position)
+        stream = handle
+    else:
+        stream = io.BufferedReader(_Rejoined(head, handle))
+    return gzip.GzipFile(fileobj=stream, mode="rb") if head == b"\x1f\x8b" else stream
+
+
+class _Source:
+    """A source that is first looked at when its turn to be read comes.
+
+    Looking earlier would let an idle pipe hold back the sources before it, and
+    let ``- -`` take bytes from standard input out of order.
+    """
+
+    def __init__(self, handle: BinaryIO) -> None:
+        self._handle = handle
+        self._stream: BinaryIO | None = None
+
+    def readline(self, limit: int = -1) -> bytes:
+        if self._stream is None:
+            self._stream = _decompressing(self._handle)
+        return self._stream.readline(limit)
+
+
+def _open_source(path: str) -> tuple[str, BinaryIO, BinaryIO | None]:
+    """Return ``(name, stream, handle_to_close)``."""
     if path == "-":
         if sys.stdin is None:
             raise IngestError("cannot read standard input: it is closed")
-        return "<stdin>", sys.stdin.buffer, False
+        return "<stdin>", _Source(sys.stdin.buffer), None
     try:
         handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
     except OSError as exc:
         raise IngestError(f"cannot open {path}: {exc.strerror}") from None
-    magic = handle.peek(2)[:2]
-    if magic == b"\x1f\x8b":
-        handle.close()
-        return path, gzip.open(path, "rb"), True
-    return path, handle, True
+    return path, _Source(handle), handle
 
 
 @contextmanager
@@ -415,11 +477,11 @@ def open_ingest(
     try:
         sources: list[tuple[str, BinaryIO]] = []
         for path in paths or ["-"]:
-            name, handle, owned = _open_source(path)
+            name, stream, owned = _open_source(path)
             names.append(name)
-            sources.append((name, handle))
-            if owned:
-                handles.append(handle)
+            sources.append((name, stream))
+            if owned is not None:
+                handles.append(owned)
         yield names, iter_records(sources, options=options, sink=sink, stats=stats)
     finally:
         for handle in handles:
