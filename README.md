@@ -181,6 +181,7 @@ Stable codes include:
 | `unparseable_json` | The line was not a JSON object. |
 | `record_limit_reached` | `--max-records` stopped ingestion. |
 | `fields_truncated` | `--max-fields` dropped extra fields. |
+| `no_records` | An input gave no records and no other diagnostic, such as an empty or blank file. |
 | `diagnostics_truncated` | The diagnostic ceiling was reached. |
 
 Use `--strict` to exit with status `2` when any record is malformed. Without
