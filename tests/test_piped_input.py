@@ -8,6 +8,8 @@ import threading
 
 import pytest
 
+from support_engineer_toolkit.logs.pipeline import _decompressing
+
 LINE = b'{"timestamp":"2026-01-01T00:00:00Z","level":"error","message":"boom"}\n'
 INGEST = [sys.executable, "-m", "support_engineer_toolkit.logs", "ingest"]
 
@@ -47,3 +49,53 @@ def test_damaged_compressed_standard_input_fails():
     )
     assert done.returncode == 1
     assert done.stderr == b"set-logs: cannot read <stdin>: damaged or truncated gzip data\n"
+
+
+@pytest.mark.parametrize("payload", [LINE, gzip.compress(LINE)], ids=["plain", "gzip"])
+def test_standard_input_named_twice_loses_nothing(payload):
+    done = subprocess.run(
+        [*INGEST, "-", "-"], input=payload, capture_output=True, timeout=30, check=False
+    )
+    assert done.returncode == 0
+    assert done.stdout.count(b"boom") == 1
+    assert done.stderr.count(b"no_records") == 1
+
+
+def test_an_idle_standard_input_does_not_hold_back_earlier_files(tmp_path):
+    history = tmp_path / "history.log"
+    history.write_bytes(LINE)
+    with subprocess.Popen(
+        [*INGEST, str(history), "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as process:
+        watchdog = threading.Timer(20, process.kill)
+        watchdog.start()
+        first = process.stdout.readline()
+        alive = watchdog.is_alive()
+        watchdog.cancel()
+        process.stdin.close()
+    assert alive and b"boom" in first
+
+
+def test_a_terminal_is_not_asked_twice_for_its_end():
+    class Terminal:
+        reads = 0
+
+        def read(self, size=-1):
+            self.reads += 1
+            return b"\n" if self.reads == 1 else b""
+
+    terminal = Terminal()
+    stream = _decompressing(terminal)
+    assert [stream.readline(), stream.readline()] == [b"\n", b""]
+    assert terminal.reads == 1
+
+
+def test_a_non_blocking_input_with_nothing_there_does_not_crash():
+    class Idle:
+        def read(self, size=-1):
+            return None
+
+        def readline(self, size=-1):
+            return b""
+
+    assert _decompressing(Idle()).readline() == b""

@@ -392,50 +392,67 @@ class _Rejoined(io.RawIOBase):
         return True
 
     def readinto(self, buffer) -> int:
-        # read1 hands over what has arrived, so a live pipe is not held back.
-        data = self._head[: len(buffer)] or self._rest.read1(len(buffer)) or b""
+        data = self._head[: len(buffer)]
+        if not data:
+            # read1 hands over what has arrived, so a live pipe is not held back.
+            read = getattr(self._rest, "read1", self._rest.read)
+            data = read(len(buffer)) or b""
         self._head = self._head[len(data) :]
         buffer[: len(data)] = data
         return len(data)
 
 
-def _decompressing(handle: BinaryIO) -> tuple[BinaryIO, list[BinaryIO]]:
-    """Return the stream to read and what was wrapped around ``handle``.
+def _decompressing(handle: BinaryIO) -> BinaryIO:
+    """Return the stream to read for ``handle``, unpacking gzip.
 
     The source is opened once only: a pipe cannot be read a second time.
     """
-    position = handle.tell() if handle.seekable() else None
+    if not hasattr(handle, "read"):
+        return handle
+    seekable = getattr(handle, "seekable", None)
+    position = handle.tell() if seekable is not None and seekable() else None
     head = handle.read(2)
+    if head is None:  # non-blocking and nothing there: nothing was taken
+        return handle
     if position is not None:
         handle.seek(position)
         stream = handle
+    elif len(head) < 2:
+        # That was the end. Asking a terminal again would wait for a second one.
+        stream = io.BytesIO(head)
     else:
         stream = io.BufferedReader(_Rejoined(head, handle))
-    if head != b"\x1f\x8b":
-        return stream, []
-    unpacked = gzip.GzipFile(fileobj=stream, mode="rb")
-    return unpacked, [unpacked]
+    return gzip.GzipFile(fileobj=stream, mode="rb") if head == b"\x1f\x8b" else stream
 
 
-def _open_source(path: str) -> tuple[str, BinaryIO, list[BinaryIO]]:
-    """Return ``(name, stream, handles_to_close)``."""
+class _Source:
+    """A source that is first looked at when its turn to be read comes.
+
+    Looking earlier would let an idle pipe hold back the sources before it, and
+    let ``- -`` take bytes from standard input out of order.
+    """
+
+    def __init__(self, handle: BinaryIO) -> None:
+        self._handle = handle
+        self._stream: BinaryIO | None = None
+
+    def readline(self, limit: int = -1) -> bytes:
+        if self._stream is None:
+            self._stream = _decompressing(self._handle)
+        return self._stream.readline(limit)
+
+
+def _open_source(path: str) -> tuple[str, BinaryIO, BinaryIO | None]:
+    """Return ``(name, stream, handle_to_close)``."""
     if path == "-":
         if sys.stdin is None:
             raise IngestError("cannot read standard input: it is closed")
-        name, handle, owned = "<stdin>", sys.stdin.buffer, []
-    else:
-        try:
-            handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
-        except OSError as exc:
-            raise IngestError(f"cannot open {path}: {exc.strerror}") from None
-        name, owned = path, [handle]
+        return "<stdin>", _Source(sys.stdin.buffer), None
     try:
-        stream, wrappers = _decompressing(handle)
+        handle = open(path, "rb")  # noqa: SIM115 - ownership transfers to caller
     except OSError as exc:
-        for item in owned:
-            item.close()
-        raise IngestError(f"cannot read {name}: {exc.strerror}") from None
-    return name, stream, [*wrappers, *owned]
+        raise IngestError(f"cannot open {path}: {exc.strerror}") from None
+    return path, _Source(handle), handle
 
 
 @contextmanager
@@ -459,7 +476,8 @@ def open_ingest(
             name, stream, owned = _open_source(path)
             names.append(name)
             sources.append((name, stream))
-            handles.extend(owned)
+            if owned is not None:
+                handles.append(owned)
         yield names, iter_records(sources, options=options, sink=sink, stats=stats)
     finally:
         for handle in handles:
