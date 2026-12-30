@@ -1,0 +1,3 @@
+include CHANGELOG.md
+# setuptools would otherwise ship test_*.py without the fixtures and helpers they need.
+prune tests

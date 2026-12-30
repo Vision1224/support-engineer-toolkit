@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - not yet released
 
 ### Added
 
+- Package metadata for PyPI (project links, keywords, classifiers). This version has not
+  been published there.
 - `ingest` reports a `no_records` diagnostic for each input that gave no records, so an
   empty or blank file is named instead of passing in silence. Exit status is
   unchanged.
@@ -21,6 +23,12 @@
 - SendGrid keys, Hugging Face tokens, `net use` passwords and XML
   `key`/`value` secrets are now redacted. With a drive letter, `net use` used to
   hide the share path and leave the password.
+
+### Changed
+
+- The speed tests measure more steadily on busy machines. Their limits and cases are
+  unchanged.
+- The source distribution no longer carries an incomplete copy of the tests.
 
 ## 0.1.0 - 2026-12-28
 

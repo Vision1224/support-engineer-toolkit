@@ -4,18 +4,38 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "support-engineer-toolkit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Support-engineering utilities: interoperable, redacted, bounded log ingestion"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Support Engineering Toolkit contributors" }]
 dependencies = []
+keywords = ["logs", "log-parsing", "redaction", "syslog", "jsonl", "access-log", "support-engineering", "cli"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Logging",
+  "Topic :: Utilities",
+]
 
 [project.optional-dependencies]
 # 6.112.1 declares Requires-Python >=3.8, so it installs on Python 3.11.
 test = ["pytest>=8", "hypothesis==6.112.1"]
 tz = ["tzdata>=2024.1"]
+
+[project.urls]
+Homepage = "https://github.com/Vision1224/support-engineer-toolkit"
+Repository = "https://github.com/Vision1224/support-engineer-toolkit"
+Issues = "https://github.com/Vision1224/support-engineer-toolkit/issues"
+Changelog = "https://github.com/Vision1224/support-engineer-toolkit/blob/main/CHANGELOG.md"
 
 [project.scripts]
 set-logs = "support_engineer_toolkit.logs.cli:main"

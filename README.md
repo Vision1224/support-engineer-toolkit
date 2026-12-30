@@ -8,7 +8,7 @@ This repository currently ships the `logs` capability.
 It has no runtime dependencies beyond Python 3.11+.
 
 **Remove secrets from logs before you share them.** Redaction is pattern based, so
-read the output before you send it (see [Limitations](#limitations)).
+read the output before you send it (see [Limitations](https://github.com/Vision1224/support-engineer-toolkit#limitations)).
 
 ```bash
 pip install "git+https://github.com/Vision1224/support-engineer-toolkit@v0.1.0"
@@ -69,7 +69,7 @@ Windows has no system timezone database. To use named timezones such as
   truncation and serialization. This includes `Authorization: Basic ...`,
   `mysql -p...`, `curl -u user:...`, and query-string secrets such as
   `?code=`, `?sid=`, and `?signature=`. Redaction is pattern based and
-  idempotent; see [Redaction](#redaction) for the exact limits.
+  idempotent; see [Redaction](https://github.com/Vision1224/support-engineer-toolkit#redaction) for the exact limits.
 - **Resources are bounded.** Line length, record count, diagnostic count,
   message length, field length, and field count all have hard ceilings.
   Overlong lines are drained in fixed-size chunks, not buffered.
@@ -309,7 +309,7 @@ mode with malformed records or a CLI usage error.
 
 ## Fixtures
 
-All fixtures are synthetic and documented in [`fixtures/README.md`](fixtures/README.md).
+All fixtures are synthetic and documented in [`fixtures/README.md`](https://github.com/Vision1224/support-engineer-toolkit/blob/main/fixtures/README.md).
 They contain no production or customer data. IP addresses use RFC 5737
 documentation ranges; domains use `example.com`; credentials are intentionally
 fake and non-functional.
@@ -399,4 +399,4 @@ docs/               interoperability contract and release notes
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](https://github.com/Vision1224/support-engineer-toolkit/blob/main/LICENSE).
