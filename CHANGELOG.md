@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `ingest` reports a `no_records` diagnostic for each input that gave no records, so an
+  empty or blank file is named instead of passing in silence. Exit status is
+  unchanged.
+
 ### Fixed
 
 - RFC 5424 syslog lines whose version has a leading zero, such as `001`, are no
